@@ -47,7 +47,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // and whether it exists) and Q2RTX's pt_caustics.
     uvec4 water_normal_map;
     uvec4 transparent_world;
-    // Q2RTX's pt_num_bounce_rays (0, 0.5, 1 or 2) and pt_sun_bounce_range.
+    // Q2RTX's pt_num_bounce_rays (0, 0.5, 1 or 2) and pt_sun_bounce_range;
+    // the sky lights' mass (world.py's sky_light_mass) and the sun clip
+    // (sky_without_sun).
     vec4 bounce_settings;
     // Q2RTX's specular settings (world.py's Specular):
     // pt_direct_roughness_threshold, pt_fake_roughness_threshold,
@@ -592,6 +594,11 @@ vec2 footprint_y = vec2(0.0);
 float cone_width = 0.0;   // the next traced ray's cone: its width at the origin
 float cone_spread = 0.0;  // and its growth per unit of distance
 mat3 hit_to_local = mat3(1.0);  // the last hit's instance coordinates from the world's
+// The last hit's shading normal before its normal map, in its instance's
+// coordinates, and whether trace turned its normals to face the ray
+// (camera_normal maps it again).
+vec3 hit_shading = vec3(0.0, 0.0, 1.0);
+bool hit_turned = false;
 
 uvec2 mip_size(uvec2 size) {
     return max(size >> 1u, uvec2(1u));
@@ -920,8 +927,10 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     hit_primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
     hit_barycentrics = barycentrics;
     vec3 local_shading = vertex_normal(surface, barycentrics, local_geometric);
+    hit_shading = local_shading;
     normal = transform * mapped_normal(surface, local_point, local_shading, barycentrics);
-    if (dot(geometric, direction) > 0.0) {
+    hit_turned = dot(geometric, direction) > 0.0;
+    if (hit_turned) {
         geometric = -geometric;
         normal = -normal;
     }
@@ -1262,6 +1271,20 @@ vec3 sky(vec3 direction) {
     vec3 top = mix(srgb_to_linear(top_left.rgb), srgb_to_linear(top_right.rgb), f.x);
     vec3 bottom = mix(srgb_to_linear(bottom_left.rgb), srgb_to_linear(bottom_right.rgb), f.x);
     return mix(top, bottom, f.y);
+}
+
+// The sky as Q2RTX's light samples and indirect rays see it (env_map with
+// remove_sun): its physical sky is held under (1 - cos) * 200 of the angle
+// to the sun, which takes out the disc and dims the glow within a few
+// degrees of it. bounce_settings.w is that 200 times pt_env_scale (the
+// port's cube is baked already scaled), 0 for a sky box.
+vec3 sky_without_sun(vec3 direction) {
+    vec3 radiance = sky(direction);
+    if (bounce_settings.w > 0.0) {
+        radiance = min(radiance, vec3((1.0 - dot(direction, sun_direction_radius.xyz))
+                                      * bounce_settings.w));
+    }
+    return radiance;
 }
 
 vec3 sky_with_sun(vec3 direction) {
@@ -1628,7 +1651,7 @@ LightSample sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cl
     // density in its solid angle (Q2RTX's 1 / pdfw)
     float weight = angle * mass * float(partitions) / masses[chosen];
     if (tail.y < 0.0) {
-        return LightSample(weight * sky(direction), position, entry, angle, true);
+        return LightSample(weight * sky_without_sun(direction), position, entry, angle, true);
     }
     int emitter = int(tail.x);
     vec3 color = vec3(a.w, b.w, c.w);
@@ -1641,7 +1664,8 @@ LightSample sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cl
 
 float sky_light_share(float roughness, vec3 normal, vec3 view, vec3 light, float solid_angle);
 vec3 ggx_times_cosine(vec3 view, vec3 light, vec3 normal, float roughness, vec3 f0,
-                      float noh_offset);
+                      float specular_factor, float noh_offset);
+vec3 fresnel(vec3 f0, float cosine, float specular_factor);
 
 // The light one shading event gets: the diffuse light (before the albedo,
 // with the cosine and Lambert's 1/pi) and the highlight.
@@ -1675,8 +1699,9 @@ bool analytic_polygon_lights(int bounce) {
 // (SOLID_ANGLE_BOUNCE); each has its own switches for the polygon and
 // dynamic lights (LightingSwitches).
 DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int cluster,
-                                vec3 view, Lobe lobe, vec3 f0, float roughness,
-                                float specular_weight, int bounce, inout uint seed) {
+                                vec3 view, Lobe lobe, vec3 f0, float specular_factor,
+                                float roughness, float specular_weight, int bounce,
+                                inout uint seed) {
     DirectLight result = DirectLight(vec3(0.0), vec3(0.0));
     vec3 random = vec3(sample_random(seed), sample_random(seed), sample_random(seed));
     float type_choice = sample_random(seed);
@@ -1726,11 +1751,18 @@ DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int clu
         // sees the sky through the same opening (reflected_lighting).
         specular_weight *= sky_light_share(roughness, normal, view, direction, light.solid_angle);
     }
+    // The diffuse light is what the highlight's Fresnel term leaves, where
+    // there is a highlight.
+    vec3 reflected = vec3(0.0);
     if (specular_weight > 0.0) {
-        result.specular = radiance * ggx_times_cosine(view, direction, normal, roughness, f0, 0.0)
-                          * specular_weight;
+        result.specular = radiance * specular_weight
+                          * ggx_times_cosine(view, direction, normal, roughness, f0,
+                                             specular_factor, 0.0);
+        reflected = fresnel(f0, max(0.0, dot(view, normalize(direction + view))),
+                            specular_factor);
     }
-    result.diffuse = radiance * (max(0.0, dot(normal, direction)) / 3.1415927);
+    result.diffuse = radiance * (max(0.0, dot(normal, direction)) / 3.1415927)
+                     * (1.0 - reflected);
     return result;
 }
 
@@ -1738,12 +1770,18 @@ DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int clu
 // with no specular, and the dynamic lights capped (indirect_lighting.rgen).
 vec3 bounce_direct(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
     return direct_illumination(point, normal, geometric, cluster, vec3(0.0), NO_LOBE, vec3(0.0),
-                               1.0, 0.0, 1, seed).diffuse;
+                               0.0, 1.0, 0.0, 1, seed).diffuse;
 }
 
 vec3 schlick(vec3 f0, float cosine) {
     float grazing = clamp(1.0 - cosine, 0.0, 1.0);
     return mix(f0, vec3(1.0), grazing * grazing * grazing * grazing * grazing);
+}
+
+// Q2RTX's schlick_fresnel: Schlick's term scaled by the material's
+// specular factor, at most 1.
+vec3 fresnel(vec3 f0, float cosine, float specular_factor) {
+    return clamp(schlick(f0, cosine) * specular_factor, 0.0, 1.0);
 }
 
 float ggx_visibility(float cosine, float alpha_squared) {
@@ -1769,14 +1807,16 @@ float sun_bounce_attenuation(float distance, float range) {
 // alternating each frame, as Q2RTX's half-resolution "low" setting.
 bool bounce_row = true;
 
+vec2 sky_light_crossing(int cluster, vec3 point, vec3 direction);
+
 // The light a diffuse bounce ray brings back (indirect_lighting.rgen), from
 // bounce first to last. Q2RTX lights the first bounce's hit by the polygon
 // and dynamic lights and the sun, and the second's (with pt_num_bounce_rays
 // 2) by the sun only. Both add the emission of surfaces that aren't sampled
 // as polygon lights, and the second goes out from the first's hit, around
 // its geometric normal.
-vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int last,
-                     inout uint seed) {
+vec3 bounce_lighting(vec3 point, vec3 geometric, int cluster, vec3 direction, int first,
+                     int last, inout uint seed) {
     vec3 throughput = vec3(1.0);
     vec3 incoming = vec3(0.0);
     for (int bounce = first; bounce <= last; ++bounce) {
@@ -1786,11 +1826,17 @@ vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int 
         float distance;
         vec3 origin = point + ray_bias * geometric;
         vec3 local_point, normal;
-        int cluster;
+        int from_cluster = cluster;
         int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point, normal,
                         geometric, cluster);
         if (hit == MISS) {
-            incoming += throughput * sky(direction);
+            // Q2RTX's diffuse ray hits the sky triangle (here the sky is
+            // where rays miss): a sky light, which this bounce samples as a
+            // light, adds nothing; other sky shows the environment.
+            if (!(analytic_polygon_lights(bounce)
+                  && sky_light_crossing(from_cluster, point, direction).x > 0.0)) {
+                incoming += throughput * sky_without_sun(direction);
+            }
             break;
         }
         if (hit < 0) {
@@ -1847,7 +1893,7 @@ float indirect_specular_weight(float roughness, float distance) {
 // the GGX BRDF times the light's cosine. noh_offset widens the peak, for
 // the sun's disk.
 vec3 ggx_times_cosine(vec3 view, vec3 light, vec3 normal, float roughness, vec3 f0,
-                      float noh_offset) {
+                      float specular_factor, float noh_offset) {
     vec3 half_vector = normalize(light + view);
     float no_l = max(0.0, dot(normal, light));
     float vo_h = max(0.0, dot(view, half_vector));
@@ -1863,7 +1909,7 @@ vec3 ggx_times_cosine(vec3 view, vec3 light, vec3 normal, float roughness, vec3 
     float peak = pow(max(roughness, 0.02), 4.0);
     float denominator = no_h * no_h * peak + 1.0 - no_h * no_h;
     float distribution = peak / (3.1415927 * denominator * denominator);
-    return schlick(f0, vo_h) * (distribution * visibility);
+    return fresnel(f0, vo_h, specular_factor) * (distribution * visibility);
 }
 
 // Q2RTX's ImportanceSampleGGX_VNDF_PDF: the density with which the
@@ -1891,25 +1937,33 @@ float sky_light_share(float roughness, vec3 normal, vec3 view, vec3 light, float
     return clamp(light_density / (light_density + ray_density), 0.0, 1.0);
 }
 
-// Q2RTX's get_sunlight specular: the sun's highlight, GGX towards the
-// sun's centre with the peak widened by its disk (NoH_offset), scaled by
-// pt_sun_specular. The reflected ray sees the sky without the sun, so the
+// Q2RTX's get_sunlight for the primary surface: one point on the sun's
+// disk gives the diffuse light and the highlight, GGX towards the sun's
+// centre with the peak widened by its disk (NoH_offset), scaled by
+// pt_sun_specular. The diffuse light is what the highlight's Fresnel term
+// leaves. The reflected ray sees the sky without the sun, so the
 // highlight comes from here alone, at any roughness.
-vec3 sun_specular(vec3 point, vec3 normal, vec3 geometric, vec3 view, vec3 f0, float roughness,
-                  inout uint seed) {
-    if (specular_settings[0].w <= 0.0) {
-        return vec3(0.0);
-    }
+DirectLight sun_illumination(vec3 point, vec3 normal, vec3 geometric, vec3 view, vec3 f0,
+                             float specular_factor, float roughness, inout uint seed) {
+    DirectLight result = DirectLight(vec3(0.0), vec3(0.0));
     vec3 direction;
     if (!sun_sample(point, normal, geometric, seed, direction)) {
-        return vec3(0.0);
+        return result;
     }
-    float cos_half = sun_direction_radius.w;
-    float tan_half_squared = (1.0 - cos_half * cos_half) / max(cos_half * cos_half, 1e-6);
-    return sun_color_bounce.rgb * specular_settings[0].w
-           * ggx_times_cosine(view, sun_direction_radius.xyz, normal, roughness, f0,
-                              0.5 * tan_half_squared)
-           * caustics(point + geometric * ray_bias, direction, 16384.0);
+    vec3 radiance = sun_color_bounce.rgb * caustics(point + geometric * ray_bias, direction,
+                                                    16384.0);
+    vec3 reflected = vec3(0.0);
+    if (specular_settings[0].w > 0.0) {
+        float cos_half = sun_direction_radius.w;
+        float tan_half_squared = (1.0 - cos_half * cos_half) / max(cos_half * cos_half, 1e-6);
+        vec3 center = sun_direction_radius.xyz;
+        result.specular = radiance * specular_settings[0].w
+                          * ggx_times_cosine(view, center, normal, roughness, f0,
+                                             specular_factor, 0.5 * tan_half_squared);
+        reflected = fresnel(f0, max(0.0, dot(view, normalize(center + view))), specular_factor);
+    }
+    result.diffuse = radiance * (dot(normal, direction) / 3.1415927) * (1.0 - reflected);
+    return result;
 }
 
 // Where a ray from point that left the map goes through one of the
@@ -1969,7 +2023,7 @@ vec3 reflected_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric, ve
             weight *= 1.0 - direct_weight
                 * sky_light_share(roughness, normal, view, direction, crossing.x);
         }
-        return sky(direction) * weight;
+        return sky_without_sun(direction) * weight;
     }
     if (hit == SHADOW_ONLY_HIT) {
         return vec3(0.0);
@@ -1995,8 +2049,8 @@ vec3 reflected_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric, ve
     }
     if (bounce_settings.x >= 2.0) {
         // Q2RTX's second bounce goes on from the reflection's hit too.
-        light += bounce_lighting(hit_point, hit_geometric, cosine_direction(hit_geometric, seed),
-                                 1, 1, seed);
+        light += bounce_lighting(hit_point, hit_geometric, hit_cluster,
+                                 cosine_direction(hit_geometric, seed), 1, 1, seed);
     }
     return emission + weight * base * max(vec3(0.0), light);
 }
@@ -2006,6 +2060,9 @@ float pixel_angle = 0.0;
 // The primary surface's specular base reflectivity, by which the denoiser
 // divides its specular lighting.
 vec3 surface_f0 = vec3(0.04);
+// and its specular factor, by which the Fresnel term takes its share of
+// the diffuse bounce light (0 where the surface doesn't reflect)
+float surface_specular_factor = 0.0;
 
 // Q2RTX's ImportanceSampleGGX_VNDF (brdf.glsl, after Heitz, "Sampling the
 // GGX Distribution of Visible Normals", 2018): a microfacet normal as the
@@ -2056,6 +2113,44 @@ float toksvig_roughness(float roughness, vec3 texel, float mip) {
     float shininess = max(0.01, 2.0 / (roughness * roughness + 1e-4) - 2.0) * effect;
     float factor = max(length_in_map / mix(shininess, 1.0, length_in_map), 0.01);
     return clamp(sqrt(max(0.0, 2.0 / (factor * shininess / effect + 2.0))), 0.0, 1.0);
+}
+
+// Q2RTX's clamp_output: no NaN or infinite light, and none above
+// MAX_OUTPUT_VALUE (1000).
+vec3 finite_light(vec3 color) {
+    return any(isnan(color)) || any(isinf(color)) ? vec3(0.0) : clamp(color, 0.0, 1000.0);
+}
+
+// Q2RTX keeps the noisy direct diffuse (HF) and specular light in 32-bit
+// shared-exponent images (packRGBE: a 9-bit mantissa a channel and a 5-bit
+// exponent of at most 11), scaled by STORAGE_SCALE_HF and _SPEC (32). This
+// is a value after a round trip through that storage. A channel saturates
+// near 4088 / 32 = 128, and above twice that a value comes back smaller
+// (the mantissa is taken with the true exponent, the exponent stored
+// clamped): it cuts the fireflies of a sharp highlight harder than
+// clamp_output, and the history depends on it.
+const float STORAGE_SCALE = 32.0;
+
+vec3 stored_rgbe(vec3 light) {
+    vec3 scaled = max(vec3(0.0), light * STORAGE_SCALE);
+    float largest = max(scaled.r, max(scaled.g, scaled.b));
+    if (largest <= 0.0) {
+        return vec3(0.0);
+    }
+    float exponent = floor(log2(largest));
+    vec3 mantissa = min(vec3(511.0), round(scaled * exp2(-exponent) * 256.0));
+    float stored = clamp(exponent + 20.0, 0.0, 31.0) - 20.0;
+    return mantissa * (exp2(stored) / 256.0) / STORAGE_SCALE;
+}
+
+// The base reflectivity Q2RTX divides the specular light by before storing
+// it (demodulate_specular, with the denoiser), quantized as the history
+// stores it.
+vec3 specular_reflectivity(vec3 f0) {
+    if (history_info.y == 0.0) {
+        return vec3(1.0);
+    }
+    return max(vec3(0.01), round(clamp(f0, 0.0, 1.0) * 255.0) / 255.0);
 }
 
 // The primary hit's diffuse direct light, when reflect_material took the
@@ -2116,21 +2211,30 @@ vec4 reflect_material(
     if (chrome_mirror) {
         metallic = 1.0;
     }
+    // Q2RTX's get_reflectivity: the diffuse albedo keeps what a dielectric's
+    // 0.04 doesn't reflect, and a metal has none; the base reflectivity is
+    // 0.04, or a metal's base colour. The material's specular factor scales
+    // the Fresnel term (a metal's is 1), not the base reflectivity, which
+    // the denoiser divides by.
+    vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
+    diffuse_color = mix(base * (1.0 - 0.04), vec3(0.0), metallic);
     if (metallic <= 0.0 && settings.x <= 0.0 && !black_mirror) {
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
-    vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
     // A screen is a "black mirror" (Q2RTX's reflect_refract.rgen): no
     // diffuse light, and a reflection weighted 0.05 + 0.95 (1 - n.v)^5,
     // Schlick's with this f0. Its emission stays.
-    vec3 f0 = black_mirror ? vec3(0.05)
-                           : mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
+    vec3 f0 = black_mirror ? vec3(0.05) : mix(vec3(0.04), base, metallic);
+    float specular_factor = black_mirror ? 1.0 : mix(settings.x, 1.0, metallic);
     surface_f0 = f0;
+    surface_specular_factor = specular_factor;
+    if (black_mirror) {
+        diffuse_color = vec3(0.0);
+    }
     float no_v = dot(normal, view);
     if (no_v <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
-    diffuse_color *= black_mirror ? vec3(0.0) : (1.0 - metallic) * (1.0 - schlick(f0, no_v));
 
     vec3 half_vector = visible_normal(normal, view, roughness, seed);
     float vo_h = dot(view, half_vector);
@@ -2141,17 +2245,25 @@ vec4 reflect_material(
     // as Q2RTX's get_direct_illumination; sample_lighting takes the first.
     DirectLight sampled = direct_illumination(
         point, normal, geometric, cluster, view,
-        specular_lobe(view, roughness, phong_weight(base, metallic, settings.x)), f0, roughness,
-        direct_specular_weight(roughness), 0, seed);
+        specular_lobe(view, roughness, phong_weight(base, metallic, specular_factor)), f0,
+        specular_factor, roughness, direct_specular_weight(roughness), 0, seed);
     primary_direct = sampled.diffuse;
     primary_direct_sampled = true;
     vec3 direct = sampled.specular;
-    if (lighting_switches[0].z != 0.0) {  // pt_direct_sun_light
-        direct += sun_specular(point, normal, geometric, view, f0, roughness, seed);
+    if (sun_direction_radius.w > 0.0 && lighting_switches[0].z != 0.0) {  // pt_direct_sun_light
+        DirectLight sun = sun_illumination(point, normal, geometric, view, f0, specular_factor,
+                                           roughness, seed);
+        primary_direct += sun.diffuse;
+        direct += sun.specular;
     }
     caustics_medium = NO_CAUSTICS;
+    // direct_lighting.rgen clamps (clamp_output) and stores the direct
+    // highlight; indirect_lighting.rgen adds the reflected ray's, clamped,
+    // to what it reads back, and stores the sum.
+    vec3 reflectivity = specular_reflectivity(f0);
+    vec3 stored = stored_rgbe(finite_light(direct / reflectivity));
     if (vo_h <= 0.0 || no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
-        return vec4(max(direct, vec3(0.0)), roughness);
+        return vec4(stored * reflectivity, roughness);
     }
     // Q2RTX's estimator for a visible-normal sample: the GGX BRDF times the
     // cosine over the sample's density is F * G1(NoL).
@@ -2159,13 +2271,14 @@ vec4 reflect_material(
     if (bounce_settings.x < 1.0 || (surface_traits(surface) & TRAIT_LAVA) != 0) {
         // Q2RTX traces no specular bounce ray below pt_num_bounce_rays 1,
         // nor from lava.
-        return vec4(max(direct, vec3(0.0)), roughness);
+        return vec4(stored * reflectivity, roughness);
     }
     cone_spread = pixel_angle + roughness * roughness;
     vec3 radiance = reflected_lighting(cluster, point, normal, geometric, view, direction,
                                        roughness, seed);
-    vec3 fresnel = chrome_mirror ? base : schlick(f0, vo_h);
-    return vec4(max(direct + radiance * fresnel * weight, vec3(0.0)), roughness);
+    vec3 reflected = chrome_mirror ? base : fresnel(f0, vo_h, specular_factor);
+    vec3 indirect = finite_light(radiance * reflected * weight / reflectivity);
+    return vec4(stored_rgbe(stored + indirect) * reflectivity, roughness);
 }
 
 
@@ -2178,9 +2291,6 @@ struct LightingSample {
     vec3 color;
 };
 
-vec3 finite_light(vec3 color) {
-    return any(isnan(color)) || any(isinf(color)) ? vec3(0.0) : clamp(color, 0.0, 1000.0);
-}
 
 void add_indirect_sh(vec3 incoming, vec3 direction, vec3 normal,
                      inout vec4 sh, inout vec2 chroma) {
@@ -2222,18 +2332,17 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
         footprint_y = primary_y;
         result.reflection = reflect_material(surface, cluster, local_point, point, normal, geometric,
                                              -direction, result.color, seed, caustics);
-        result.reflection.rgb = finite_light(result.reflection.rgb);
     }
     caustics_medium = caustics;
     if (!primary_direct_sampled) {
         primary_direct = direct_illumination(point, normal, geometric, cluster, -direction,
-                                             NO_LOBE, vec3(0.0), 1.0, 0.0, 0,
+                                             NO_LOBE, vec3(0.0), 0.0, 1.0, 0.0, 0,
                                              seed).diffuse;
+        if (sun_direction_radius.w > 0.0 && lighting_switches[0].z != 0.0) {
+            primary_direct += sun_lighting(point, normal, geometric, seed);
+        }
     }
     direct = primary_direct;
-    if (sun_direction_radius.w > 0.0 && lighting_switches[0].z != 0.0) {
-        direct += sun_lighting(point, normal, geometric, seed);
-    }
     caustics_medium = NO_CAUSTICS;
     for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
         if (!bounces) {
@@ -2244,16 +2353,19 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
             continue;
         }
         int last = bounce_settings.x >= 2.0 ? 1 : 0;
-        vec3 incoming = bounce_lighting(point, geometric, bounce, 0, last, seed);
+        vec3 incoming = bounce_lighting(point, geometric, cluster, bounce, 0, last, seed);
         if (bounce_settings.x < 1.0) {
             incoming *= 2.0;  // half the rows carry the bounce
         }
+        // what the surface's Fresnel term leaves for diffuse light
+        incoming *= 1.0 - fresnel(surface_f0, max(0.0, dot(-direction, normalize(bounce - direction))),
+                                  surface_specular_factor);
         if (denoise) {
             add_indirect_sh(incoming, bounce, normal, result.indirect_sh, result.indirect_chroma);
         }
         indirect += incoming;
     }
-    result.direct = finite_light(direct);
+    result.direct = stored_rgbe(finite_light(direct));
     result.indirect = finite_light(indirect / float(sample_count));
     result.indirect_sh /= float(sample_count);
     result.indirect_chroma /= float(sample_count);
@@ -3056,6 +3168,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     vec2 indirect_chroma = vec2(0.0);
     float depth_scale = 0.0;
     surface_f0 = vec3(0.04);
+    surface_specular_factor = 0.0;
     vec3 motion = vec3(0.0);
     if (surface >= 0) {
         point = path.origin + direction * distance;
@@ -3069,6 +3182,16 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
                                    point) - point;
         if (bounce == 0) {
             camera_footprint(surface, ray, distance, geometric, size);
+            // Q2RTX's primary rays sample the normal map with the camera's
+            // texture gradients (textureGrad), as the base colour; trace
+            // took it at the ray cone's isotropic footprint
+            if (!(gradient_sample && gradient_normal != vec3(0.0))) {
+                normal = transpose(hit_to_local)
+                       * mapped_normal(surface, local_point, hit_shading, hit_barycentrics);
+                if (hit_turned) {
+                    normal = -normal;
+                }
+            }
         }
         vec2 primary_x = footprint_x, primary_y = footprint_y;
         vec3 base_color = albedo(surface, local_point);

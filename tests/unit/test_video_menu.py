@@ -159,7 +159,7 @@ def test_choosing_a_renderer_shows_its_settings_before_apply(video, monkeypatch)
 def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
     tracer = videomenu.PathTracerMenu(engine.client)
     video.registry.set("pt_num_bounce_rays", "2")
-    video.registry.set("rtx_bloom", "0.5")  # not a choice: the nearest is shown
+    video.registry.set("bloom_enable", "0.5")  # not a choice: the nearest is shown
     items = tracer.items()
 
     by_name = {item.name: item for item in items}

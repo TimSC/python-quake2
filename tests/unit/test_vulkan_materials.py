@@ -483,3 +483,24 @@ def test_a_material_naming_its_own_wal_leaves_it_to_the_palette() -> None:
         material, base, _, _ = RtxMaterials(archive, "base1").get("e1u1/water")
     assert material.texture_base == "textures/e1u1/water.wal"
     assert base is None
+
+
+def test_normal_maps_are_brought_to_unit_length_as_q2rtx_uploads_them() -> None:
+    # Q2RTX's normalize_normal_map.comp: X and Y biased, Z unsigned; the
+    # alpha (metalness) is kept.
+    from quake2.client.renderer.vulkan.world import normalized_normal_map
+
+    pixels = np.array([[[128, 128, 64, 7], [255, 128, 255, 200]],
+                       [[128, 128, 0, 9], [128, 128, 255, 255]]], dtype=np.uint8)
+    result = normalized_normal_map(pixels)
+
+    normals = result[..., :3] / 255.0
+    normals[..., :2] = normals[..., :2] * 2 - 1
+    lengths = np.linalg.norm(normals, axis=-1)
+    assert lengths[[0, 0, 1], [0, 1, 1]] == pytest.approx(1.0, abs=0.01)
+    assert result[0, 0, 2] == 255  # (0, 0, 0.25) becomes straight up
+    # No 8-bit X or Y is exactly 0 (128 is 0.0039), so a flat Z of 0 is no
+    # zero normal: Q2RTX's shader turns it sideways, at unit length.
+    assert result[1, 0, :3].tolist() == [218, 218, 0]
+    assert result[0, 1, 0] == pytest.approx(255 * (0.5 + 0.5 / np.sqrt(2)), abs=1)
+    assert result[..., 3].tolist() == [[7, 200], [9, 255]]

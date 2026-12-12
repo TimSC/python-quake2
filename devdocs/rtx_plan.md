@@ -250,7 +250,8 @@ for Stroggos at the morning sun direction. Mode 1 uses Earth and mode
 0 restores the map sky box. The atmosphere supplies its own direct
 sunlight, so it can run with `rtx_sun 0`.
 
-Native Vulkan enables bloom by default. Use `+set rtx_bloom 0` to disable
+Native Vulkan enables bloom by default. Use `+set bloom_enable 0` (Q2RTX's
+cvar, not archived) to disable
 it. `bloom_sigma` is the Gaussian
 standard deviation relative to render height and defaults to 0.037.
 `bloom_intensity` sets the blend strength and defaults to 0.002.
@@ -2472,6 +2473,237 @@ done
     metal is weaker in the port.
   - *Also open:* at the start, the whole view is about 20% brighter in the
     port, even with metal 0 (41.7 against 33.8), and not at the grill.
+- **Closer to Q2RTX's light, measured unmapped.** The port now has
+  Q2RTX's `tm_enable`. At 0 the picture is Q2RTX's HDR image as Q2RTX
+  shows it then: the light times `STORAGE_SCALE_HDR` (128), clipped and
+  sRGB-encoded. With `bloom_enable 0` that gives the two renderers' light
+  in linear terms, which the tone-mapped screenshots hid. Comparisons
+  must also wait about 20 seconds after a cvar change: the history of a
+  change the gradients don't see fades by 1% a frame, and the port runs
+  fewer frames a second than Q2RTX.
+  Deliberate changes in behaviour, each following Q2RTX:
+  - *Specular storage.* Q2RTX keeps the noisy direct diffuse (HF) and
+    specular light in shared-exponent images (`packRGBE`, scaled by 32),
+    so a channel saturates near 128, and its specular is clamped
+    (`clamp_output`) after dividing by the base reflectivity. Before,
+    the direct pass and the reflected ray were clamped apart. `world.comp`
+    now does the same round trip (`stored_rgbe`), so sharp highlights
+    reach the denoiser as clipped as Q2RTX's.
+  - *Reflectivity.* Q2RTX's `get_reflectivity`:
+    - the albedo is the base colour times 0.96 times (1 - metallic);
+    - a dielectric's base reflectivity is 0.04;
+    - the material's specular factor scales the Fresnel term
+      (`schlick_fresnel`), not the reflectivity;
+    - each light's diffuse share is what that light's Fresnel term
+      leaves (1 - F), and so is each diffuse bounce ray's;
+    - one point on the sun gives both its diffuse light and its
+      highlight.
+    The port used to dim the whole albedo by Schlick's term at the view
+    angle.
+  - *Diffuse bounces and the sky.* Q2RTX's diffuse bounce ray that hits a
+    sky light (a sky triangle the direct pass samples) adds nothing.
+    The port added the sky to every bounce that left the map, so its
+    bounce light was about 3.5 times Q2RTX's at base1's start. Now
+    `bounce_lighting` asks `sky_light_crossing`, as the reflected ray
+    already did.
+  - *The sun's colour.* Q2RTX doesn't take the transmittance times the
+    sun's colour. `physical_sky.comp` (and `physical_sky_space.comp`)
+    add up, over the texels of its 1024 cube that the soft-edged disc
+    reaches, the sky's radiance and the disc's, times an estimate of the
+    texel's solid angle, 1 / hres^2 / sqrt((1 + x^2) (1 + y^2)). That
+    estimate is up to 2.6 times too large towards a face's corner.
+    `sky.sun_disc_texels` lists those texels, and `Atmosphere.sun_light`
+    and `bake_space` add them up as Q2RTX does, with the clouds and the
+    planet over them, and the terrain's texels left out. The default
+    Stroggos sky's morning sun is now 1.3 times brighter.
+
+  *Checked* at base1's start, linear (`tm_enable 0`, `bloom_enable 0`,
+  out of 1000):
+
+  | Light | Q2RTX | Port before | Port after | With the sun clip below |
+  |---|---|---|---|---|
+  | all, whole view | 168.4 | 229.5 | 182.8 | 171.7 |
+  | all, floor | 147.7 | 248.7 | 153.0 | 151.0 |
+  | bounces only (direct lights off), whole view | 30.9 | 111.5 | 36.6 | 29.9 |
+  | direct only, whole view | 145.8 | 153.5 | 160.7 | 151.1 |
+  | the sun alone, the wall | 253.2 | | | 261.2 |
+
+  With fixed exposure 0.01 and metal 1, roughness 0.1, the studded wall
+  is now 19.0 (Q2RTX 14.3, 22.6 before).
+  - *The sky near the sun.* What the polygon lights gave the wall too
+    much was sky light. Q2RTX's light polygons, their colours (the
+    emissive factors included) and the per-cluster lists all match the
+    port's: dumped from both for base1, the lights' power agrees to
+    0.1% and every cluster's list to 1%. With the sky dimmed out
+    (`physical_sky_brightness -10`) the wall matched (7.6 against 7.4);
+    with it, the port's was twice Q2RTX's and redder. The sky the camera
+    sees matched to 0.1%. Q2RTX's `env_map(direction, remove_sun)`, used
+    by the sky lights' samples and by the bounce and specular rays that
+    leave the map (not by the camera or mirrors), holds the physical sky
+    under (1 - cos) * 200 of the angle to the sun, before `pt_env_scale`:
+    that takes out the disc and dims the glow within about 5 degrees of
+    it, which a low sun throws onto upright walls. `world.comp`'s
+    `sky_without_sun` does the same (`set_sky`'s `sun_clip`, 200 times
+    the environment scale, as the port bakes its cube already scaled).
+    The polygon lights' sky light on the wall is now 65.5 (Q2RTX 62.6,
+    121.2 before), and its colour matches. With the default settings and
+    fixed exposure 0.01 (sRGB screenshot means): the whole view 33.3
+    (Q2RTX 32.5), the wall 49.5 (49.4; 58.0 before), the metal band
+    80.0 (74.0; 88.7 before); the crate grills 20.2 (20.3).
+  - *`bloom_enable`.* The port's bloom switch was its own archived
+    `rtx_bloom`; it is now Q2RTX's `bloom_enable` (not archived, as
+    Q2RTX's, and the video menu's bloom toggle sets it, as
+    `q2rtx.menu`'s). The port's measurements above ran with its bloom on
+    (`bloom_enable` was an unknown command), which spreads a little light
+    around bright lights but keeps the means.
+  - *Normal maps.* Two of the port's differences made smooth metal
+    glint too much. Q2RTX normalizes each material normal map as it
+    uploads it (`normalize_normal_map.comp`, before the mipmaps), and
+    `world.py`'s `normalized_normal_map` now does too. And the camera's
+    hit took its normal map at `trace`'s isotropic ray-cone footprint,
+    with no `pt_texture_lod_bias`, while Q2RTX's `get_material` samples it
+    with the camera's anisotropic gradients, as the base colour.
+    `world.comp` now maps the camera hit's normal again once
+    `camera_footprint` is set. With all surfaces metal at roughness 0.1
+    and the sun alone, the studded start wall went from 52.2 to 38.9
+    (Q2RTX 24.6, linear). The rest is still open (see the audit below).
+  - *Still open:* metal. The metal band's bounce light is 1.4 times
+    Q2RTX's (94.6 against 67.9, linear) and its sunlight 1.07 times;
+    smooth metal (metal 1, roughness 0.1) is 1.36 times Q2RTX's (the wall
+    19.5 against 14.3), and the grill's left highlight is half Q2RTX's
+    (5.2 against 11.7). Q2RTX's indirect pass traces one ray, specular or
+    diffuse by `specular_pdf`; the port traces the specular ray and the
+    diffuse rays apart. The port's emissive
+    radiance is clipped at 32 (`world.py`), which Q2RTX's
+    `compute_emissive` isn't; base1 has no light that bright.
+- **Differences from Q2RTX (audit, 2026-12-12).** Every known way `vkpt`
+  still differs from Q2RTX, to be closed one by one: the aim is Q2RTX's
+  behaviour wherever it can be had. Each item names Q2RTX's code (paths
+  under `Q2RTX/src/refresh/vkpt/`) and is marked **do** (feasible, to
+  port), **check** (seen or suspected, the cause not yet found) or **no**
+  (decided against, with the reason). The "Remaining" list below keeps
+  the longer notes on some of them. The cvar lists come from comparing
+  every `Cvar_Get` and `UBO_CVAR_DO` in Q2RTX's renderer with what `vkpt`
+  registers.
+  - *Measured, cause open.*
+    - **check** Smooth metal's sun highlight. With all surfaces metal at
+      roughness 0.1, the sun alone, base1's studded start wall is 38.9
+      against Q2RTX's 24.6 (linear; 52.2 before the camera footprint fix
+      below), with 4974 lit pixels against 4004. It is equal with
+      `pt_bump_scale 0`, so it comes from the normal-mapped normals. Left
+      to check: the anisotropic footprint (below), and the hardware
+      sampler's level of detail against `texture_footprint`'s.
+    - **check** The crate grill's left highlight is half Q2RTX's (5.2
+      against 11.7, sRGB means at fixed exposure).
+    - **check** The metal band's bounce light, 1.4 times Q2RTX's (94.6
+      against 67.9). It is likely the indirect pass's structure (below).
+    - **check** mine2's lava room is brighter than Q2RTX's (walls by a
+      quarter, the lava by a tenth).
+    - **check** base3's glass screens (`+0comp10_1`) let more of the room
+      through, with a grey band along their top.
+  - *Path tracing.*
+    - **do** The indirect pass (`shader/indirect_lighting.rgen`) traces
+      one ray per bounce: specular with `specular_pdf` (1 for a metal
+      below the fake-specular threshold, else 0.5; throughput
+      `G1(NoL) * F / specular_pdf`), otherwise diffuse (throughput
+      `(1 - F) / (1 - specular_pdf)`). `sample_lighting` traces the
+      reflected ray and two or four diffuse rays apart.
+    - **do** Q2RTX's diffuse bounce, with the denoiser on, samples the
+      "uniformish" hemisphere about the geometric normal
+      (`sample_cos_hemisphere_multi(..., HEMISPHERE_UNIFORMISH)`) and
+      encodes it in its SH without a cosine correction. `world.comp`
+      samples the cosine lobe about the shading normal.
+    - **do** A bounce ray that hits no geometry at all adds nothing in
+      Q2RTX. `bounce_lighting` and `reflected_lighting` take a miss as the
+      sky (crossing no sky light: the plain sky). These differ only where
+      a ray leaves the map through no sky surface.
+    - **do** A bounce hit's material: Q2RTX reads the base colour at mip
+      2 (`indirect_lighting.rgen`); the port uses its ray cone.
+    - **do** Shadow rays (`get_shadow_ray`) start 0.01 units back
+      towards the viewer and stop 0.01 short of the light. The port's
+      start 0.125 off the surface along its normal and stop 0.25 short,
+      and count a light within 0.5 as shadowed.
+    - **check** Shadow rays in Q2RTX run the masked any-hit test
+      (`pt_logic_masked`, for `texture_mask` materials); the port's are
+      opaque. No `.mat` in the pack uses `texture_mask` (below).
+    - **do** `env_map`'s sun clip needs the sun's direction below the
+      horizon too: the port writes no sun rows then, so `sky_without_sun`
+      clips against a zero direction (no effect in practice).
+    - **do** The emissive radiance of a BSP light is `value * 0.001`
+      (`compute_emissive`, `pt_bsp_radiance_scale`); `world.py` clips it
+      at 32 and has no `pt_bsp_radiance_scale` cvar.
+    - **do** A material's `bump_scale` above 1: Q2RTX extrapolates
+      (`mix(geo_normal, normal, bump_scale)`); `mapped_normal` clamps it
+      at 1. No shipped material is above 1.
+    - **do** The surface-light cvars: `pt_enable_surface_lights`,
+      `pt_enable_surface_lights_warp`, `pt_surface_lights_threshold`,
+      `pt_surface_lights_fake_emissive_algo` (`material.c`,
+      `MAT_SynthesizeEmissive`); the port's synthesized emissive uses
+      the defaults with no cvars.
+  - *Textures.*
+    - **do** Anisotropy: Q2RTX's sampler allows 16 taps
+      (`textures.c`); `texture_footprint` stops at 4
+      (`MAX_ANISOTROPY`).
+    - **do** Surfaces seen through glass, water or a mirror take their
+      normal map, and textures, at the ray cone's isotropic footprint;
+      Q2RTX's `reflect_refract.rgen` gives them anisotropic gradients
+      (`compute_anisotropic_texture_gradients`), as its primary rays.
+    - **do** `pt_bilerp_chars`, `pt_bilerp_pics` (the 2D pictures'
+      filtering).
+  - *Denoiser and history.*
+    - **do** Gradient samples: Q2RTX's `asvgf_gradient_reproject.comp`
+      copies the previous frame's normal, base colour and metallic. The
+      port copies the point, normal and roughness and samples the base
+      colour and metalness again (copying the reflectivity darkened the
+      grills' highlights: to be looked at again now the storage matches).
+    - **check** Checkerboard fields: with the denoiser on, Q2RTX keeps
+      `pt_swap_checkerboard` at 0; the port alternates the fields every
+      frame (`field_swap`).
+    - **do** With the denoiser off Q2RTX sets the fake-specular threshold
+      to 1 and alternates the fields; the port keeps the threshold and
+      accumulates frames, which Q2RTX does only in its reference mode
+      (`pt_accumulation_rendering`, `pt_accumulation_rendering_framenum`,
+      with a texture level-of-detail bias that sharpens as it gathers).
+    - **do** `flt_grad_weapon`, `flt_scale_overlay`,
+      `flt_taa_history_weight`.
+  - *Camera and image.*
+    - **do** Depth of field: `pt_dof`, `pt_aperture`,
+      `pt_aperture_angle`, `pt_aperture_type`, `pt_focus`
+      (`primary_rays.rgen`).
+    - **do** The static environment map, when the physical sky is off:
+      `pt_envmap_brightness`, `pt_envmap_desaturate` (`env_map`), and
+      `pt_show_sky`.
+    - **do** `rtx_tone_curve` and Q2RTX's `tm_enable` both switch the
+      tone curve; by the cvar decision below `rtx_tone_curve` should
+      retire. (`rtx_bloom` retired for `bloom_enable` on 2026-12-12.)
+    - **do** `bloom_debug`, `tm_debug` (debug views).
+    - **no, for now** HDR output (`vid_hdr`, `tm_hdr_peak_nits`,
+      `tm_hdr_saturation_scale`, `ui_hdr_nits`): needs an HDR swapchain
+      through the window layer.
+    - **do** Dynamic resolution (`drs_*`) and the `viewsize` render
+      scale. The port has `rtx_scale`; Quake II's `viewsize` shrinks the
+      view, so taking Q2RTX's meaning changes a Yamagi cvar.
+  - *Geometry and materials.*
+    - **do** Thick glass (`pt_thick_glass`).
+    - **do** A model with a missing skin: Q2RTX traces it with a
+      checkered default; the port rasterizes it.
+    - **do** Explosions and flashes: Q2RTX's own any-hit
+      (`path_tracer_explosion.rahit`); the port's are lit by nothing.
+    - **do** Per-particle radius and vertical sprites
+      (`sprite_vertical`, only Q2RTX's explosion sprites use it).
+    - **do** Animated light polygons: a surface lit only in a later frame
+      of its animation, and the brush models' animated lights (no stock
+      map has either).
+    - **do** `texture_mask` (alpha-tested surfaces).
+    - **do** `pt_test_shell` (a cheat that puts a shell on every model).
+  - *Not planned.* `profiler*`, `pt_debug_*`, `pt_freecam`,
+    `pt_primbuf`, `dump_image`, `sli` (multi-GPU), `ray_tracing_api`,
+    `vk_validation`, `min_driver_version_*`, `sun_gamepad`, and the
+    IQM models: debugging, hardware or input matters with no effect on
+    the picture, or nothing in the pack uses them.
+  - *Fixed in this audit* (see the progress entries above): the sky's
+    light near the sun (`remove_sun`), the normal maps' normalization at
+    upload, the camera's normal-map footprint, `bloom_enable`.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the

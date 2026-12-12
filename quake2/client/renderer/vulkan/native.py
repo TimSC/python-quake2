@@ -110,6 +110,9 @@ PARTICLE_TEXTURE = "***particle***"
 RASTER_IMAGES = (ImageType.PIC, ImageType.SKIN, ImageType.SPRITE, ImageType.WALL)
 # the player menu's model view, with nothing traced in it (GL clears to grey)
 NO_WORLD_GREY = 0.3
+# Q2RTX's env_map(remove_sun): its physical sky, seen by light samples and
+# indirect rays, is held under (1 - cos) * 200 of the angle to the sun.
+SUN_CLIP = 200.0
 
 # (the field, the cvar's name, its default, its flags)
 CVARS = (
@@ -192,6 +195,7 @@ CVARS = (
     ("tone_noise_blend", "tm_noise_blend", "0.5", 0),
     ("tone_min_luminance", "tm_min_luminance", "0.0002", 0),
     ("tone_max_luminance", "tm_max_luminance", "1.0", 0),
+    ("tone_enable", "tm_enable", "1", 0),
     ("blend_enable", "tm_blend_enable", "1", CVAR_ARCHIVE),
     ("blend_border", "tm_blend_scale_border", "1", 0),
     ("blend_center", "tm_blend_scale_center", "0", 0),
@@ -201,7 +205,7 @@ CVARS = (
     ("waterwarp", "pt_waterwarp", "0", CVAR_ARCHIVE),
     ("low_percentile", "tm_low_percentile", "70", 0),
     ("high_percentile", "tm_high_percentile", "90", 0),
-    ("bloom", "rtx_bloom", "1", CVAR_ARCHIVE),
+    ("bloom", "bloom_enable", "1", 0),
     ("bloom_sigma", "bloom_sigma", "0.037", 0),
     ("bloom_intensity", "bloom_intensity", "0.002", 0),
     ("bloom_sigma_water", "bloom_sigma_water", "0.037", 0),
@@ -336,6 +340,7 @@ class VkptCvars:
     tone_noise_blend: Any = None
     tone_min_luminance: Any = None
     tone_max_luminance: Any = None
+    tone_enable: Any = None
     blend_enable: Any = None
     blend_border: Any = None
     blend_center: Any = None
@@ -1207,8 +1212,11 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 low, high = (math.exp2(cvars.min_log_sky_luminance.value),
                              math.exp2(cvars.max_log_sky_luminance.value))
                 mass = max(low, min(high, sky_luminance(faces)))
+                # its light samples and indirect rays clip the sky near
+                # the sun at 200 times pt_env_scale (env_map's remove_sun)
+                scale = SPACE_ENVIRONMENT_SCALE if space else env_scale
                 tracer.set_sky(faces, self.sky_box[1], self.sky_box[2], hdr=True,
-                               sky_light_mass=mass)
+                               sky_light_mass=mass, sun_clip=SUN_CLIP * scale)
                 self.atmosphere_sun = replace(sun, color=direct, orbit=space)
             except (OSError, ValueError) as error:
                 printing.printf(f"RTX atmosphere unavailable, using sky box: {error}\n")
@@ -1244,7 +1252,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # is smooth enough for the bake's default
         edge = SKY_EDGE if layers is not None else FACE_EDGE
         return self.atmosphere.bake(
-            sun.direction, (color[0], color[1], color[2]), edge, layers, clouds)
+            sun.direction, (color[0], color[1], color[2]), edge, layers, clouds, sun.diameter)
 
     def _bake_space(
         self, sun: SunLight, light: np.ndarray,
@@ -1315,6 +1323,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 noise_blend=cvars.tone_noise_blend.value,
                 min_luminance=cvars.tone_min_luminance.value,
                 max_luminance=cvars.tone_max_luminance.value,
+                enabled=bool(cvars.tone_enable.value),
                 blend=self._screen_blend(refdef),
                 ir_goggles=bool(refdef.rdflags & RDF_IRGOGGLES),
                 blend_border=cvars.blend_border.value,

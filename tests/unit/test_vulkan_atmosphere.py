@@ -67,9 +67,27 @@ def test_baked_sky_removes_direct_irradiance_below_horizon() -> None:
     )
     faces, daytime = atmosphere.bake((0, 0, 1), (2, 1, 0.5), edge=4)
     _, nighttime = atmosphere.bake((0, 0, -1), (2, 1, 0.5), edge=4)
-    assert daytime == (1, 0.5, 0.25) and nighttime == (0, 0, 0)
+    assert nighttime == (0, 0, 0)
+    # Q2RTX's sun colour: the sky's light over the disc's texels, and the
+    # disc's own, the transmittance (0.5) by its soft edge's share
+    assert daytime == pytest.approx(tuple(atmosphere.sun_light((0, 0, 1), 1.0) * (2, 1, 0.5)))
     assert len(faces) == 6
     assert all(face.shape == (4, 4, 4) and face.dtype == np.uint8 for face in faces)
+
+
+def test_q2rtxs_sun_is_its_transmittance_by_the_soft_edged_discs_share() -> None:
+    # No air glow: the sun's light is the disc's alone. Q2RTX's one degree
+    # Earth sun fades out past its edge (physical_sky.comp's offset 0.875),
+    # which leaves 0.88 of the transmittance at a face's middle (overhead).
+    atmosphere = Atmosphere(
+        PLANETS[0],
+        np.zeros((32, 128, 256, 4), dtype=np.float32),
+        np.broadcast_to(np.float32(0.5), (1, 64, 256, 4)),
+        np.broadcast_to(np.float32(0.1), (1, 16, 64, 4)),
+    )
+    np.testing.assert_allclose(atmosphere.sun_light((0, 0, 1), 1.0), 0.5 * 0.88, rtol=0.02)
+    # below the horizon nothing is added up
+    np.testing.assert_array_equal(atmosphere.sun_light((0, 0, -1), 1.0), 0.0)
 
 
 def test_direction_to_sun_puts_the_sun_overhead_at_the_equinox_noon() -> None:

@@ -166,6 +166,20 @@ void solve(int histogram) {
     }
 }
 
+// The display's pixel: sRGB-encoded, for the screen or a later pass that
+// upscales or sharpens it.
+void store_display(int index, vec3 color) {
+    vec3 linear = clamp(color, 0.0, 1.0);
+    vec3 srgb = mix(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
+                    greaterThan(linear, vec3(0.0031308)));
+    uint output_pixel = packUnorm4x8(vec4(srgb, 1.0));
+    if (scaling[1].x != 0.0) {  // a later pass upscales or sharpens it
+        data[index] = output_pixel;
+    } else {
+        pixels[index] = output_pixel;
+    }
+}
+
 void main() {
     // the TAA's output size: the window's with TAAU
     ivec2 size = ivec2(scaling[0].xy);
@@ -210,6 +224,12 @@ void main() {
     } else if (valid) {
         vec3 color = load_linear(hdr, index);
         int curve = histogram + BINS;
+        if (tone_limits.z == 0.0) {
+            // tm_enable 0: Q2RTX shows its HDR image as it is, which holds
+            // the light times STORAGE_SCALE_HDR (128)
+            store_display(index, color * 128.0);
+            return;
+        }
         if (tone_adapt.w > 0.0) {
             // Q2RTX's colorize under the IR goggles (tone_mapping_apply.comp):
             // red, as bright as the pixel was
@@ -243,14 +263,6 @@ void main() {
         float scaled = luma * exp2(bias - 2.0 - uintBitsToFloat(data[curve + BINS + 1]));
         float reinhard = scaled * (1.0 + scaled / (white * white)) / (1.0 + scaled);
         mapped = mix(mapped, color * (reinhard / luma), tone_apply.w);
-        vec3 linear = clamp(mapped, 0.0, 1.0);
-        vec3 srgb = mix(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
-                        greaterThan(linear, vec3(0.0031308)));
-        uint output_pixel = packUnorm4x8(vec4(srgb, 1.0));
-        if (scaling[1].x != 0.0) {  // a later pass upscales or sharpens it
-            data[index] = output_pixel;
-        } else {
-            pixels[index] = output_pixel;
-        }
+        store_display(index, mapped);
     }
 }

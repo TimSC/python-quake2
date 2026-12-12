@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from q2data.pictures import load_picture
+from quake2.client.renderer.vulkan.sky import sun_disc_texels
 
 # The planet as physical_sky_space.comp places it: the camera one unit from
 # its centre, which lies along -X of the sky's frame.
@@ -36,9 +37,7 @@ SAMPLES = 2
 BACKGROUND_SCALE = 0.1
 # Q2RTX's environment scale in space, which replaces physical_sky_brightness's
 ENVIRONMENT_SCALE = 0.3
-# The sun disc's edge in physical_sky_space.comp: its weight is
-# clamp((cos - cos_half_angle) * 1000 + 0.5, 0, 1) ** 10
-SUN_EDGE_SLOPE = 1000.0
+# where physical_sky_space.comp's sun disc starts fading (sun_disc_texels)
 SUN_EDGE_OFFSET = 0.5
 
 
@@ -63,16 +62,6 @@ def _srgb_to_linear(pixels: np.ndarray) -> np.ndarray:
     rgb = values[..., :3]
     values[..., :3] = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
     return values
-
-
-def sun_disc_share(cos_half_angle: float) -> float:
-    """The sun's irradiance in Q2RTX's space sky as a share of the sun's
-    colour: the disc's soft edge, integrated over the sky, as the sum over
-    the disc's texels gives it."""
-    inside = 1.0 - cos_half_angle
-    ramp_end = min(SUN_EDGE_OFFSET + SUN_EDGE_SLOPE * inside, 1.0)
-    full = max(0.0, inside - (1.0 - SUN_EDGE_OFFSET) / SUN_EDGE_SLOPE)
-    return (ramp_end**11 / (11 * SUN_EDGE_SLOPE) + full) / inside
 
 
 def sky_box_colour(faces: tuple[np.ndarray, ...], directions: np.ndarray) -> np.ndarray:
@@ -257,15 +246,32 @@ def bake_space(rays: np.ndarray, sun: np.ndarray, sun_colour: np.ndarray,
                sky_box: tuple[np.ndarray, ...] | None, maps: PlanetMaps,
                sun_cos_half_angle: float) -> tuple[np.ndarray, np.ndarray]:
     """The space sky's radiance for each ray (before the environment
-    scale), and the sun's irradiance: its colour, by the share the disc's
-    edge gives, unless the planet hides it."""
-    views = rays.reshape(-1, 3)
+    scale), and the sun's irradiance as physical_sky_space.comp's sun colour
+    adds it up: over the texels of its sky cube that the sun disc reaches,
+    their radiance (the background, the disc's, and the planet over them)
+    times Q2RTX's estimate of their solid angle (sky.sun_disc_texels)."""
+    radiance = _space_radiance(rays.reshape(-1, 3), sun, sun_colour, sky_box, maps)
+    half_angle = math.acos(max(-1.0, min(1.0, sun_cos_half_angle)))
+    texels, edge, solid_angle = sun_disc_texels(sun, half_angle, SUN_EDGE_OFFSET)
+    disc = 2 * math.pi * (1 - sun_cos_half_angle)
+    disc_light = sun_colour * (edge / disc)[:, None]
+    seen = _space_radiance(texels, sun, sun_colour, sky_box, maps, disc_light)
+    irradiance = (seen * solid_angle[:, None]).sum(axis=0)
+    return radiance.reshape(rays.shape), irradiance
+
+
+def _space_radiance(views: np.ndarray, sun: np.ndarray, sun_colour: np.ndarray,
+                    sky_box: tuple[np.ndarray, ...] | None, maps: PlanetMaps,
+                    disc_light: np.ndarray | None = None) -> np.ndarray:
+    """The space sky along each view: the sky box as the background, the
+    sun disc's light (only where the sun's colour is added up), and the
+    planet over them."""
     if sky_box is None:
         radiance = np.zeros(views.shape)
     else:
         radiance = BACKGROUND_SCALE * sky_box_colour(sky_box, views) ** 2.2
+    if disc_light is not None:
+        radiance += disc_light
     colour, alpha = integrate_planet(maps, views, sun, sun_colour)
     radiance += (colour - radiance) * alpha[:, None]
-    _, hidden = integrate_planet(maps, sun[None], sun, sun_colour)
-    irradiance = sun_colour * sun_disc_share(sun_cos_half_angle) * (1 - hidden[0])
-    return radiance.reshape(rays.shape), irradiance
+    return np.asarray(radiance)

@@ -39,7 +39,7 @@ def test_native_renderer_registers_every_cvar_field() -> None:
 def test_native_renderer_defaults_to_adaptive_tone_mapping_and_bloom() -> None:
     defaults = {cvar: value for _, cvar, value, _ in native.CVARS}
     assert defaults["rtx_tone_curve"] == "1"
-    assert defaults["rtx_bloom"] == "1"
+    assert defaults["bloom_enable"] == "1"
 
 
 def test_a_quad_is_two_triangles_over_its_corners() -> None:
@@ -379,7 +379,33 @@ def test_native_renderer_registers_q2rtx_bounce_and_specular_cvars() -> None:
     # the auto exposure's limits (world.ToneCurve)
     assert registered["tm_min_luminance"] == ("0.0002", 0)
     assert registered["tm_max_luminance"] == ("1.0", 0)
+    assert registered["tm_enable"] == ("1", 0)
     assert registered["pt_cameras"] == ("1", 0)
     assert registered["gr_enable"] == ("1", 0)
     assert registered["gr_intensity"] == ("2.0", 0)
     assert registered["gr_eccentricity"] == ("0.75", 0)
+
+
+def test_the_physical_sky_clips_its_light_near_the_sun_as_q2rtxs_remove_sun(
+    monkeypatch: Any,
+) -> None:
+    # Q2RTX's env_map(remove_sun) holds the sky its light samples and
+    # indirect rays see under (1 - cos) * 200, before pt_env_scale; the
+    # port's cube is baked already scaled, so the clip is scaled with it.
+    renderer = _renderer()
+    calls: list[dict[str, Any]] = []
+    renderer.tracer = SimpleNamespace(  # type: ignore[assignment]
+        sky_capacity=1, set_sky=lambda *args, **kwargs: calls.append(kwargs))
+    faces = (np.zeros((1, 1, 4), dtype=np.uint8),) * 6
+    monkeypatch.setattr(renderer, "_bake_atmosphere", lambda *_: (faces, (1.0, 1.0, 1.0)))
+    monkeypatch.setattr(renderer, "_bake_space", lambda *_: (faces, (1.0, 1.0, 1.0)))
+    monkeypatch.setattr(native, "sky_luminance", lambda _faces: 1.0)
+    cvars = renderer.cvars
+    cvars.physical_sky.value = 1
+    cvars.physical_sky_brightness.value = 1.0
+    renderer._frame_sun(0.0)
+    assert calls[-1]["sun_clip"] == pytest.approx(200.0 * 2.0 ** -1.0)
+
+    cvars.physical_sky_space.value = 1
+    renderer._frame_sun(0.0)
+    assert calls[-1]["sun_clip"] == pytest.approx(200.0 * 0.3)

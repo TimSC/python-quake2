@@ -250,6 +250,26 @@ def atlas_texels(pixels: np.ndarray, srgb: bool = False) -> np.ndarray:
     height, width = rgba.shape[:2]
     levels = mip_chain(rgba, mip_levels(width, height), srgb)
     return np.concatenate([np.ascontiguousarray(level).view("<u4").ravel() for level in levels])
+
+
+def normalized_normal_map(pixels: np.ndarray) -> np.ndarray:
+    """A material's normal map as Q2RTX uploads it (normalize_normal_map.comp,
+    before its mipmaps are made): each texel's normal, X and Y biased to
+    [0, 1] and Z unsigned, brought to unit length, and a zero one made
+    straight up. The alpha (the metalness) is kept."""
+    if pixels.shape[2] == 3:
+        pixels = np.dstack((pixels, np.full(pixels.shape[:2], 255, dtype=pixels.dtype)))
+    normals = pixels[..., :3].astype(np.float32) / 255.0
+    normals[..., :2] = normals[..., :2] * 2.0 - 1.0
+    length = np.linalg.norm(normals, axis=-1, keepdims=True)
+    normals = np.where(length > 0.0, normals / np.where(length > 0.0, length, 1.0),
+                       np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    normals[..., :2] = normals[..., :2] * 0.5 + 0.5
+    result = np.array(pixels, dtype=np.uint8)
+    result[..., :3] = np.clip(np.rint(normals * 255.0), 0, 255)
+    return result
+
+
 # A picture's RGBA pixels by name, loaded as a model skin or a sprite.
 type SkinLoader = Callable[[str, ImageType], np.ndarray | None]
 
@@ -420,6 +440,10 @@ class ToneCurve:
     # fix the exposure.
     min_luminance: float = 0.0002
     max_luminance: float = 1.0
+    # tm_enable 0 leaves the picture unmapped (Q2RTX skips its tone mapping
+    # passes): its HDR image, the linear light times 128, clipped at 1, with
+    # none of the blend or the goggles' tint, which tone mapping applies.
+    enabled: bool = True
 
     def write(self, frame: np.ndarray, elapsed: float) -> None:
         frame[TONE_ROW] = (max(0.01, min(32.0, self.display_range)), self.noise_floor,
@@ -435,8 +459,8 @@ class ToneCurve:
                                 max(0.1, self.blend_distance))
         # in stops; a maximum below the minimum is taken as the minimum
         lowest = math.log2(max(self.min_luminance, 1e-10))
-        frame[LUMINANCE_ROW, :2] = (
-            lowest, max(lowest, math.log2(max(self.max_luminance, 1e-10))),
+        frame[LUMINANCE_ROW, :3] = (
+            lowest, max(lowest, math.log2(max(self.max_luminance, 1e-10))), float(self.enabled),
         )
 
 
@@ -671,6 +695,8 @@ def _world_surfaces(
             size = (texture.width, texture.height) if texture else (1, 1)
             if texture is None and base is not None:
                 size = (base.shape[1], base.shape[0])
+            if normals is not None:
+                normals = normalized_normal_map(normals)
             loaded[name] = (material, store(base), store(light), store(normals, srgb=False), size)
         material, base_desc, light_desc, normal_desc, size = loaded[name]
         uv_dimensions[index] = size
@@ -1713,6 +1739,7 @@ class WorldTracer:
         self.sky_data = np.zeros((7, 4), dtype="<f4")
         self.sky_speed = 0.0
         self.sky_light_mass = 0.0
+        self.sun_clip = 0.0
         # where each model's surface records are (its material key and
         # offset), which alias_animate.comp writes again only when moved
         self.alias_surface_layout: tuple[tuple[Hashable, int], ...] = ()
@@ -1798,16 +1825,21 @@ class WorldTracer:
     def set_sky(
         self, faces: tuple[np.ndarray, ...] | None, speed: float,
         axis: Sequence[float], *, hdr: bool = False, sky_light_mass: float = 0.0,
+        sun_clip: float = 0.0,
     ) -> None:
         """Fill the reserved atlas region and invalidate lighting from the old
         sky. sky_light_mass, where it's positive, weighs the sky lights
         against the other polygon lights when one is picked to sample, as
         Q2RTX's physical sky does with its luminance; otherwise each counts
-        as a light of luminance 1, as Q2RTX's sky box."""
+        as a light of luminance 1, as Q2RTX's sky box. sun_clip, where
+        it's positive, is Q2RTX's physical sky's remove_sun (200 times
+        pt_env_scale): the light samples and indirect rays see the sky
+        held under it times one minus the cosine to the sun."""
         self.device.finish()
         self.previous_frame = None
         self.sample_index = 0
         self.sky_light_mass = sky_light_mass
+        self.sun_clip = sun_clip
         self.sky_data.fill(0)
         self.sky_speed = 0.0
         if faces is None or not self.sky_capacity:
@@ -2116,6 +2148,8 @@ class WorldTracer:
                     model = name.rpartition(".")[0] or name
                     material, emissive_pixels, normal_pixels = self.overrides.get_model(model)
                     emissive = self._store_alias_texture(emissive_pixels) or (0, 0, 0)
+                    if normal_pixels is not None:
+                        normal_pixels = normalized_normal_map(normal_pixels)
                     normal = self._store_alias_texture(normal_pixels, srgb=False) or (0, 0, 0)
                     light_color, entire, texcoord_area = _emissive_light_stats(emissive_pixels)
                 self.skin_layouts[name] = AliasTexture(
@@ -2716,7 +2750,7 @@ class WorldTracer:
         )
         frame[SKY_ROW:SUN_ROW] = self.sky_data
         frame[SKY_ROW, 3] = math.radians((self.sky_speed * sky_time) % 360.0)
-        frame[BOUNCE_ROW, 2] = self.sky_light_mass
+        frame[BOUNCE_ROW, 2:4] = self.sky_light_mass, self.sun_clip
         if sun is not None:
             sun.write(frame, self.sky_data[0, :3], frame[SKY_ROW, 3])
         frame[DISPLAY_ROW, 0] = exposure

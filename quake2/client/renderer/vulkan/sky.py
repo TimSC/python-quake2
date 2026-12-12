@@ -9,6 +9,7 @@ up with the world's y and z swapped, which turns the box a quarter turn
 from Quake II's. ``load_sky`` lays the faces out as Q2RTX shows them.
 """
 
+import math
 from collections.abc import Callable
 
 import numpy as np
@@ -91,3 +92,66 @@ def cube_lookup(
     return face, v, u
 
 
+# Q2RTX's physical sky cube (physical_sky.comp and physical_sky_space.comp):
+# 1024 texels a side. Each
+# face is (axis, its sign, the axis a texel's x runs along and its sign,
+# the same for y), as physical_sky.comp builds a texel's direction from
+# its position (x, y) on the face, counted from the face's centre.
+Q2RTX_SKY_EDGE = 1024
+Q2RTX_SKY_FACES = (
+    (0, 1, 2, -1, 1, 1), (0, -1, 2, 1, 1, 1), (1, -1, 0, 1, 2, 1),
+    (1, 1, 0, 1, 2, -1), (2, 1, 0, 1, 1, 1), (2, -1, 0, -1, 1, 1),
+)
+
+
+def sun_disc_texels(
+    sun: np.ndarray, half_angle: float, edge_offset: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The texels of Q2RTX's sky cube that its sun colour adds up: those
+    its sun disc reaches. Q2RTX draws the disc with a soft edge,
+    pow(clamp((cos - cos_half_angle) * 1000 + edge_offset, 0, 1), 10)
+    (physical_sky.comp's offset is 0.875, physical_sky_space.comp's 0.5),
+    which reaches some way past the disc. Returns their directions in the sky's
+    frame, that edge, and Q2RTX's estimate of their solid angle,
+    1 / hres^2 / sqrt((1 + x^2) (1 + y^2)) with x and y on the face from -1
+    to 1: up to 2.6 times the true one towards a face's corner, so the
+    sun's light depends on where it falls on the cube."""
+    half_edge = Q2RTX_SKY_EDGE // 2
+    cos_half = math.cos(half_angle)
+    reach = math.acos(max(-1.0, cos_half - edge_offset / 1000))
+    # physical_sky.comp turns a texel's direction c into the sky's frame as
+    # (c.x, c.z, -c.y), so the sun is (s.x, -s.z, s.y) on the cube
+    cube_sun = np.array([sun[0], -sun[2], sun[1]])
+    span = int(math.ceil(2 * half_edge * math.tan(min(reach, 1.0)))) + 2
+    found_rays, found_edges, found_angles = [], [], []
+    for axis, sign, x_axis, x_sign, y_axis, y_sign in Q2RTX_SKY_FACES:
+        facing = cube_sun[axis] * sign
+        if facing <= math.sin(reach):
+            continue
+        # where the sun falls on this face's plane, in texels
+        centre = cube_sun * (half_edge / facing)
+        columns = _texel_window(centre[x_axis] * x_sign, span, half_edge)
+        rows = _texel_window(centre[y_axis] * y_sign, span, half_edge)
+        x, y = np.meshgrid(columns - half_edge + 0.5, rows - half_edge + 0.5, indexing="xy")
+        cube = np.empty(x.shape + (3,))
+        cube[..., axis] = sign * half_edge
+        cube[..., x_axis] = x_sign * x
+        cube[..., y_axis] = y_sign * y
+        cube /= np.linalg.norm(cube, axis=-1, keepdims=True)
+        rays = np.stack((cube[..., 0], cube[..., 2], -cube[..., 1]), axis=-1)
+        edge = np.clip((rays @ sun - cos_half) * 1000 + edge_offset, 0, 1) ** 10
+        inside = edge > 0
+        x, y = x[inside] / half_edge, y[inside] / half_edge
+        found_rays.append(rays[inside])
+        found_edges.append(edge[inside])
+        found_angles.append(1 / half_edge**2 / np.sqrt((1 + x * x) * (1 + y * y)))
+    if not found_rays:
+        return np.zeros((0, 3)), np.zeros(0), np.zeros(0)
+    return np.concatenate(found_rays), np.concatenate(found_edges), np.concatenate(found_angles)
+
+
+def _texel_window(centre: float, span: int, half_edge: int) -> np.ndarray:
+    """The texel indices of a face within span of a position (in texels
+    from the face's centre)."""
+    middle = int(math.floor(centre + half_edge))
+    return np.arange(max(0, middle - span), min(2 * half_edge, middle + span + 1))

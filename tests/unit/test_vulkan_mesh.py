@@ -301,6 +301,28 @@ def test_the_exposure_limits_are_q2rtxs_in_stops() -> None:
     assert "tone_limits.x, tone_limits.y)" in shader
 
 
+def test_tm_enable_0_shows_q2rtxs_hdr_image_unmapped() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        LUMINANCE_ROW,
+        PreviewCamera,
+        ToneCurve,
+        _frame_data,
+    )
+
+    frame = _frame_data(PreviewCamera((0, 0, 0), (0, 0, 0)), 640, 480, [])
+    ToneCurve().write(frame, 0.0)
+    assert frame[LUMINANCE_ROW, 2] == 1.0
+    ToneCurve(enabled=False).write(frame, 0.0)
+    assert frame[LUMINANCE_ROW, 2] == 0.0
+
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/tone_curve.comp").read_text()
+    # Q2RTX's HDR image holds the light times STORAGE_SCALE_HDR, which its
+    # swapchain shows as sRGB when tone mapping is off
+    assert "if (tone_limits.z == 0.0) {" in shader
+    assert "store_display(index, color * 128.0);" in shader
+
+
 def test_the_ir_goggles_turn_the_picture_red_as_q2rtxs() -> None:
     from quake2.client.renderer.vulkan.world import TONE_ROW, PreviewCamera, ToneCurve, _frame_data
 

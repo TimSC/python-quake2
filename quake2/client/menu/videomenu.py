@@ -97,7 +97,7 @@ RENDERER_CVAR_DEFAULTS = {
     "gl3_intensity": "1.5", "gl3_overbrightbits": "1.3",
     # vkpt's (native.py's CVARS and traced.py's TracedWorld)
     "rtx_intensity": "1.5", "rtx_scale": "100", "rtx_reflections": "1",
-    "rtx_tone_curve": "1", "rtx_auto_exposure": "0", "rtx_exposure": "0", "rtx_bloom": "1",
+    "rtx_tone_curve": "1", "rtx_auto_exposure": "0", "rtx_exposure": "0", "bloom_enable": "1",
     "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
     "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
     "flt_fixed_albedo": "0", "flt_taa": "2", "flt_fsr_enable": "0", "flt_fsr_sharpness": "0.2",
@@ -190,7 +190,7 @@ class PathTracerMenu:
                     "some monitors show security camera views"),
             _toggle("caustics", "pt_caustics"),
             _toggle("god rays", "gr_enable"),
-            _toggle("bloom", "rtx_bloom"),
+            _toggle("bloom", "bloom_enable"),
             _toggle("denoiser", "flt_enable"),
             _choice("textures", "flt_fixed_albedo", [("off", 1), ("on", 0)]),
             _choice("texture filtering", "pt_nearest",

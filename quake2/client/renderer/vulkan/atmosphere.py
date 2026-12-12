@@ -9,13 +9,20 @@ from dataclasses import dataclass
 import numpy as np
 
 from q2data.errors import FormatError
-from quake2.client.renderer.vulkan.sky import sky_rays
-from quake2.client.renderer.vulkan.sky_layers import CloudSettings, SkyLayers, overlay
+from quake2.client.renderer.vulkan.sky import cube_lookup, sky_rays, sun_disc_texels
+from quake2.client.renderer.vulkan.sky_layers import (
+    CloudSettings,
+    SkyLayers,
+    march_clouds,
+    overlay,
+)
 
 GROUND_RADIUS = 6360.0
 CAMERA_RADIUS = GROUND_RADIUS + 0.1
 FACE_EDGE = 128
 DEFAULT_CLOUDS = CloudSettings()
+# where physical_sky.comp's sun disc starts fading (sun_disc_texels)
+SUN_EDGE_OFFSET = 0.875
 # Photometric conversion used by the precomputed Q2RTX tables.
 SPECTRAL_RATIO = (0.98242786222 / 0.683, 0.69954398112 / 0.683, 0.66475012354 / 0.683)
 
@@ -437,17 +444,41 @@ class Atmosphere:
     def bake(
         self, direction: tuple[float, float, float], color: tuple[float, float, float],
         edge: int = FACE_EDGE, layers: SkyLayers | None = None,
-        clouds: CloudSettings = DEFAULT_CLOUDS,
+        clouds: CloudSettings = DEFAULT_CLOUDS, diameter: float = 1.0,
     ) -> tuple[tuple[np.ndarray, ...], tuple[float, float, float]]:
-        """Bake sky radiance and return the matching attenuated solar
-        irradiance. With layers, the clouds and the terrain are drawn as
-        Q2RTX's physical sky does; without, the ground is the planet's flat
-        colour."""
+        """Bake sky radiance and return the sun's light, as Q2RTX's sun
+        colour adds it up over the sun's disc (sun_light). With layers, the
+        clouds and the terrain are drawn as Q2RTX's physical sky does;
+        without, the ground is the planet's flat colour. diameter is the
+        sun's angular diameter in degrees."""
         planet = self.planet
         rays = sky_rays(edge)
+        zenith = direction[2]
+        radiance, ground = self._sky_radiance(rays, direction)
+        if layers is None:
+            atmosphere_height = planet.top_radius - GROUND_RADIUS
+            normalization = 0.5 / (math.pi * np.asarray(planet.irradiance) * SPECTRAL_RATIO)
+            ambient = _linear(self.irradiance, np.asarray(31.5 * (zenith + 1)), np.asarray(
+                15 * (CAMERA_RADIUS - GROUND_RADIUS) / atmosphere_height,
+            ))[:3] * normalization
+            ground_light = ambient + max(0.0, zenith) * self._sun_transmittance(zenith)
+            radiance[ground] += np.asarray(planet.ground) * ground_light / math.pi
+        else:
+            overlay(self, layers, clouds, rays, radiance, np.asarray(direction))
+        irradiance = self.sun_light(direction, diameter, layers, clouds, edge) * np.asarray(color)
+        return encode_sky(radiance * color), (
+            float(irradiance[0]), float(irradiance[1]), float(irradiance[2]),
+        )
+
+    def _sky_radiance(
+        self, rays: np.ndarray, direction: tuple[float, float, float] | np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """The air's radiance along each ray (Q2RTX's GetSkyRadiance), and
+        which rays see the ground."""
+        planet = self.planet
         view = rays[..., 2]
         zenith = direction[2]
-        sun_view = np.clip(rays @ direction, -1, 1)
+        sun_view = np.clip(rays @ np.asarray(direction), -1, 1)
         horizontal = math.sqrt(planet.top_radius**2 - GROUND_RADIUS**2)
         horizon = math.sqrt(CAMERA_RADIUS**2 - GROUND_RADIUS**2)
         min_top = planet.top_radius - CAMERA_RADIUS
@@ -483,23 +514,50 @@ class Atmosphere:
             1 + g*g - 2*g*sun_view
         )**1.5
         normalization = 0.5 / (math.pi * np.asarray(planet.irradiance) * SPECTRAL_RATIO)
-        radiance = (combined[..., :3] * molecular[..., None] + mie * aerosol[..., None])
-        radiance *= normalization
+        radiance = combined[..., :3] * molecular[..., None] + mie * aerosol[..., None]
+        return radiance * normalization, ground
 
+    def _sun_transmittance(self, zenith: float) -> np.ndarray:
+        """The air's transmittance towards the sun, zero once it has set."""
+        planet = self.planet
+        horizontal = math.sqrt(planet.top_radius**2 - GROUND_RADIUS**2)
+        horizon = math.sqrt(CAMERA_RADIUS**2 - GROUND_RADIUS**2)
+        min_top = planet.top_radius - CAMERA_RADIUS
         light_distance = _top_distance(CAMERA_RADIUS, np.asarray(zenith), planet.top_radius)
         direct_x = 255 * (light_distance - min_top) / (horizon + horizontal - min_top)
         direct = _linear(self.transmittance, np.asarray(direct_x),
                          np.asarray(63 * horizon / horizontal))[:3]
-        direct = direct if zenith > -horizon / CAMERA_RADIUS else np.zeros(3)
-        ambient = _linear(self.irradiance, np.asarray(31.5 * (zenith + 1)), np.asarray(
-            15 * (CAMERA_RADIUS - GROUND_RADIUS) / atmosphere_height,
-        ))[:3] * normalization
-        if layers is None:
-            ground_light = ambient + max(0.0, zenith) * direct
-            radiance[ground] += np.asarray(planet.ground) * ground_light / math.pi
-        else:
-            direct = direct * overlay(self, layers, clouds, rays, radiance, np.asarray(direction))
-        irradiance = direct * color
-        return encode_sky(radiance * color), (
-            float(irradiance[0]), float(irradiance[1]), float(irradiance[2]),
-        )
+        return np.asarray(direct) if zenith > -horizon / CAMERA_RADIUS else np.zeros(3)
+
+    def sun_light(
+        self, direction: tuple[float, float, float], diameter: float,
+        layers: SkyLayers | None = None, clouds: CloudSettings = DEFAULT_CLOUDS,
+        edge: int = FACE_EDGE,
+    ) -> np.ndarray:
+        """Q2RTX's sun colour, before the sun's own colour: physical_sky.comp
+        adds up, over the texels of its sky cube that its sun disc reaches,
+        their radiance (the air's and the disc's, with the clouds over them)
+        times its estimate of their solid angle (sun_disc_texels), and
+        sky_buffer_resolve.comp takes that as the sun's light. Texels the
+        terrain covers (in the bake's cube, edge texels a side) don't count.
+        diameter is in degrees, which Q2RTX holds between 1 and 10."""
+        sun = np.asarray(direction, dtype=np.float64)
+        transmittance = self._sun_transmittance(float(sun[2]))
+        if not transmittance.any():
+            return np.zeros(3)
+        half_angle = math.radians(max(1.0, min(10.0, diameter))) / 2
+        rays, weight, solid_angle = sun_disc_texels(sun, half_angle, SUN_EDGE_OFFSET)
+        disc = 2 * math.pi * (1 - math.cos(half_angle))
+        radiance, _ = self._sky_radiance(rays, sun)
+        radiance += transmittance * (weight / disc)[:, None]
+        if layers is not None:
+            if clouds.draw:
+                cloudy = np.flatnonzero(rays[:, 2] > -0.02)
+                colour, clear = march_clouds(self, layers.clouds, rays[cloudy], sun, clouds)
+                radiance[cloudy] = (colour * (1 - clear[:, None])
+                                    + radiance[cloudy] * clear[:, None])
+            terrain = layers.terrain(edge)
+            # the terrain cubes are looked up with y and z swapped, as Q2RTX does
+            open_sky = terrain.coverage[cube_lookup(edge, rays[:, [0, 2, 1]])] <= 0
+            radiance, solid_angle = radiance[open_sky], solid_angle[open_sky]
+        return np.asarray((radiance * solid_angle[:, None]).sum(axis=0))
