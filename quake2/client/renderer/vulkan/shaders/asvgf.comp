@@ -27,8 +27,8 @@
 //
 // Where Q2RTX packs channels as RGBE with a storage scale, this stores half
 // floats, which cover the port's unscaled range. The a-trous taps jitter by
-// Q2RTX's blue noise, or a hash without it (see noise). Q2RTX's weapon flag
-// and transparency overlay have no counterpart in the port's tracer.
+// Q2RTX's blue noise, or a hash without it (see noise). world.comp scales
+// the view weapon's specular gradients (flt_grad_weapon) as it shades them.
 
 layout(constant_id = 1) const int PASS = 0;
 const int GRADIENT_REPROJECT = 0;
@@ -40,6 +40,8 @@ const int FIRST_LF_ATROUS = 11;  // four iterations, the first a deflicker
 const int FIRST_ATROUS = 15;  // four iterations, the last composites
 const int INTERLEAVE = 19;
 const int TAA = 20;
+// Q2RTX's compositing.comp, in place of the filter with flt_enable 0
+const int COMPOSITE = 21;
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -71,7 +73,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 light_styles[64];
     vec4 previous_light_styles[64];
     // Q2RTX's flt_* cvars, in the order world.py's Denoiser writes them.
-    vec4 filter_settings[7];
+    vec4 filter_settings[9];
     // The rest of world.comp's rows: the fake specular reads the bounce
     // and specular settings.
     vec4 refraction;
@@ -171,7 +173,13 @@ float flt_atrous_normal_spec, flt_min_alpha_color_hf, flt_min_alpha_color_lf,
       flt_min_alpha_color_spec;
 float flt_min_alpha_moments_hf, flt_scale_hf, flt_scale_lf, flt_scale_spec;
 float flt_temporal_hf, flt_temporal_lf, flt_temporal_spec, flt_show_gradients;
-float flt_fixed_albedo;
+// flt_grad_weapon is world.comp's, which scales the gradients it shades
+float flt_fixed_albedo, flt_grad_weapon, flt_scale_overlay;
+// flt_enable 0: the fields go through unfiltered, and swap each frame
+// (world.comp's UNFILTERED and FIELD_SWAP); the photo mode then averages
+// the frames, this one weighing temporal_blend_factor
+bool unfiltered, field_swap;
+float temporal_blend_factor;
 
 void load_settings() {
     flt_antilag_hf = filter_settings[0].x;
@@ -202,6 +210,11 @@ void load_settings() {
     flt_taa = filter_settings[6].y;
     flt_taa_anti_sparkle = filter_settings[6].z;
     flt_taa_variance = filter_settings[6].w;
+    flt_grad_weapon = filter_settings[7].x;
+    flt_scale_overlay = filter_settings[7].y;
+    field_swap = filter_settings[7].z != 0.0;
+    unfiltered = filter_settings[7].w != 0.0;
+    temporal_blend_factor = filter_settings[8].x;
 }
 
 // The TAA runs unless the preview's upscaler (rtx_upscale, upscale.comp)
@@ -367,7 +380,7 @@ bool inside_field(ivec2 p, ivec2 center) {
 ivec2 checker_to_flat(ivec2 position) {
     int half_width = size.x / 2;
     bool right_half = position.x >= half_width;
-    bool even = !right_half;
+    bool even = right_half == field_swap;
     int column = 2 * (position.x - (right_half ? half_width : 0));
     int parity = position.y & 1;
     return ivec2(even ? column + parity : column + 1 - parity, position.y);
@@ -375,7 +388,7 @@ ivec2 checker_to_flat(ivec2 position) {
 
 ivec2 flat_to_checker(ivec2 pixel) {
     bool even = (pixel.x & 1) == (pixel.y & 1);
-    return ivec2(pixel.x / 2 + (even ? 0 : size.x / 2), pixel.y);
+    return ivec2(pixel.x / 2 + (even != field_swap ? 0 : size.x / 2), pixel.y);
 }
 
 int grad_index(ivec2 p) {
@@ -1251,6 +1264,16 @@ vec3 filtered_god_rays(ivec2 ipos) {
     return weight_sum > 0.0 ? result / weight_sum : fallback / 16.0;
 }
 
+// Q2RTX's composite_color: the particles over the composited colour.
+vec3 under_transparent(ivec2 ipos, int index, vec3 radiance) {
+    vec4 transparent = frame[frame_row(R_TRANSPARENT, index)];
+    // Q2RTX adds the god rays to the transparent layer, unblended: they
+    // don't darken what they cover.
+    transparent.rgb += filtered_god_rays(ipos);
+    transparent *= flt_scale_overlay;
+    return radiance * (1.0 - transparent.a) + transparent.rgb;
+}
+
 void atrous(ivec2 ipos, int iteration) {
     int index = pixel_index(ipos);
     const int hf_in[4] = { HF_PING, HIST_HF, HF_PING, HF_PONG };
@@ -1385,14 +1408,33 @@ void atrous(ivec2 ipos, int iteration) {
                              gradient_hf_spec.y * flt_scale_spec);
         }
     }
-    // Q2RTX's compositing.comp: the particles over the denoised colour.
-    vec4 transparent = frame[frame_row(R_TRANSPARENT, index)];
-    // Q2RTX adds the god rays to the transparent layer, unblended: they
-    // don't darken what they cover.
-    transparent.rgb += filtered_god_rays(ipos);
-    radiance = radiance * (1.0 - transparent.a) + transparent.rgb;
     // The interleave reads it; the last iteration read the pongs.
-    store_half3(HF_PING, index, radiance);
+    store_half3(HF_PING, index, under_transparent(ipos, index, radiance));
+}
+
+// Q2RTX's compositing.comp, which runs in place of the filter with
+// flt_enable 0: the channels as traced, the bounce light a plain colour in
+// the SH channel's first three components (world.comp's UNFILTERED), and
+// the specular still multiplied by its reflectivity.
+void composite(ivec2 ipos) {
+    int index = pixel_index(ipos);
+    vec4 lighting = frame[4 * index];
+    vec4 albedo = frame[4 * index + 2];
+    vec4 emission = frame[4 * index + 3];
+    vec4 specular = frame[frame_row(R_SPEC, index)];
+    vec3 radiance;
+    if (depth_at(index) < 0.0) {
+        radiance = emission.rgb + max(specular.rgb, vec3(0.0))
+                   + albedo.rgb * (lighting.rgb + albedo.w);
+    } else {
+        vec3 bounce = frame[frame_row(R_LF_SH, index)].rgb;
+        vec3 diffuse = bounce * flt_scale_lf + lighting.rgb * flt_scale_hf;
+        vec3 reflected = specular.w >= 0.0 ? max(specular.rgb, vec3(0.0)) * flt_scale_spec
+                                           : vec3(0.0);
+        vec3 surface = flt_fixed_albedo != 0.0 ? vec3(flt_fixed_albedo) : albedo.rgb;
+        radiance = emission.rgb + reflected + surface * (diffuse + albedo.w);
+    }
+    store_half3(HF_PING, index, under_transparent(ipos, index, radiance));
 }
 
 // checkerboard_interleave.comp: put the fields' pixels back on the screen.
@@ -1406,11 +1448,26 @@ vec3 other_field(ivec2 p) {
 
 float plane_depth(ivec2 pixel);
 
+// asvgf_taau.comp's reference mode: the photo mode averages the frames in
+// full floats (Q2RTX's IMG_HQ_COLOR_INTERLEAVED), in the scratch rows the
+// filter's specular takes when it runs.
+const int ACCUMULATED_ROW = 2;
+
+vec3 accumulated(int index, vec3 color) {
+    int row = ACCUMULATED_ROW * pixel_count + index;
+    if (temporal_blend_factor < 1.0) {
+        color = mix(scratch_floats[row].rgb, color, temporal_blend_factor);
+    }
+    scratch_floats[row] = vec4(color, 0.0);
+    return color;
+}
+
 void interleave(ivec2 pixel) {
     ivec2 ipos = flat_to_checker(pixel);
     int index = pixel_index(ipos);
     vec3 color = load_half3(HF_PING, index);
-    if (checkerboarded(index)) {
+    // Q2RTX blends a split surface's fields only with the denoiser
+    if (!unfiltered && checkerboarded(index)) {
         int other = ipos.x < size.x / 2 ? size.x / 2 : -(size.x / 2);
         vec3 a = other_field(ipos + ivec2(other, 1));
         vec3 b = other_field(ipos + ivec2(other, -1));
@@ -1424,6 +1481,9 @@ void interleave(ivec2 pixel) {
     if (taa_enabled()) {
         frame[frame_row(R_COLOR, pixel_index(pixel))] = vec4(color, 0.0);
         return;
+    }
+    if (temporal_blend_factor > 0.0) {
+        color = accumulated(pixel_index(pixel), color);
     }
     write_output(pixel_index(pixel), pixel_count, color, plane_depth(pixel));
 }
@@ -1616,6 +1676,8 @@ void main() {
         atrous(ipos, PASS - FIRST_ATROUS);
     } else if (PASS == INTERLEAVE) {
         interleave(ipos);
+    } else if (PASS == COMPOSITE) {
+        composite(ipos);
     } else if (taa_enabled()) {
         taa(ipos);
     }

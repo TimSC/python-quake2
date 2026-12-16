@@ -38,7 +38,10 @@ def test_native_renderer_registers_every_cvar_field() -> None:
 
 def test_native_renderer_defaults_to_adaptive_tone_mapping_and_bloom() -> None:
     defaults = {cvar: value for _, cvar, value, _ in native.CVARS}
-    assert defaults["rtx_tone_curve"] == "1"
+    # Q2RTX's tm_enable switches the tone curve; the port's rtx_tone_curve,
+    # with its fixed curve's rtx_exposure and rtx_auto_exposure, retired
+    assert defaults["tm_enable"] == "1"
+    assert not {"rtx_tone_curve", "rtx_exposure", "rtx_auto_exposure"} & defaults.keys()
     assert defaults["bloom_enable"] == "1"
 
 
@@ -281,13 +284,10 @@ def test_the_screen_blend_follows_gl_polyblend(polyblend: float,
     assert len(blends) == int(polyblend)
 
 
-@pytest.mark.parametrize("tone_curve", [0.0, 1.0])
-def test_the_tone_curve_takes_over_the_screen_blend(tone_curve: float,
-                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_tone_curve_takes_over_the_screen_blend(monkeypatch: pytest.MonkeyPatch) -> None:
     # Q2RTX mixes the blend into the traced view's HDR before its tone
-    # curve; without the curve the port draws it over the view as GL3 does.
+    # curve, so the traced view draws no blend over it
     renderer = _renderer()
-    renderer.cvars.tone_curve.value = tone_curve
     renderer.view.world_model = object()  # type: ignore[assignment]
     renderer.tracer = object()  # type: ignore[assignment]
     fills = _fills(renderer, monkeypatch)
@@ -298,7 +298,7 @@ def test_the_tone_curve_takes_over_the_screen_blend(tone_curve: float,
     refdef.blend[:] = (0.5, 0.3, 0.2, 0.4)
 
     renderer.render_frame(refdef)
-    assert len(fills) == int(not tone_curve)
+    assert fills == []
     # tm_blend_enable 0 leaves the tone curve no blend
     assert renderer._screen_blend(refdef) == pytest.approx((0.5, 0.3, 0.2, 0.4))
     renderer.cvars.blend_enable.value = 0
@@ -449,3 +449,39 @@ def test_the_physical_sky_clips_its_light_near_the_sun_as_q2rtxs_remove_sun(
     cvars.physical_sky_space.value = 1
     renderer._frame_sun(0.0)
     assert calls[-1]["sun_clip"] == pytest.approx(200.0 * 0.3)
+
+
+def test_with_the_physical_sky_off_the_sky_box_is_q2rtxs_static_environment() -> None:
+    # Q2RTX's ENVIRONMENT_STATIC: the sky box times pt_envmap_brightness and
+    # pt_env_scale, desaturated by pt_envmap_desaturate, and its sky lights
+    # weighed by half its mean stored colour's luminance times pt_env_scale.
+    from quake2.client.renderer.vulkan.world import StaticSky
+
+    renderer = _renderer()
+    renderer.tracer = SimpleNamespace(  # type: ignore[assignment]
+        sky_capacity=1, set_sky=lambda *args, **kwargs: None,
+        static_sky=StaticSky(), sky_light_mass=0.0)
+    face = np.zeros((2, 2, 4), dtype=np.uint8)
+    face[..., :3] = (255, 0, 0)
+    renderer.sky_box = (face,) * 6, 0.0, (0.0, 0.0, 1.0)
+    cvars = renderer.cvars
+    cvars.physical_sky.value = 0
+    cvars.physical_sky_brightness.value = 0.0
+    cvars.envmap_brightness.value = 0.5
+    cvars.envmap_desaturate.value = 0.1
+    assert renderer._frame_sun(0.0) is None
+    tracer = renderer.tracer
+    assert tracer.static_sky == StaticSky(pytest.approx(0.5 * 0.25), pytest.approx(0.1))
+    assert tracer.sky_light_mass == pytest.approx(0.2126 * 0.25 * 0.5)
+
+
+@pytest.mark.parametrize(("paused", "accumulation", "photo"),
+                         [(True, 1, True), (True, 0, False), (False, 1, False)])
+def test_the_pause_command_starts_q2rtxs_photo_mode(paused: bool, accumulation: float,
+                                                     photo: bool) -> None:
+    # Q2RTX's cl_paused 2 with pt_accumulation_rendering
+    renderer = _renderer()
+    renderer.ri.paused_by_command = lambda: paused
+    renderer.cvars.accumulation.value = accumulation
+    mode = renderer._reference_mode(RefDef(width=320, height=200), None)
+    assert (mode is not None) == photo

@@ -49,9 +49,15 @@ from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
 from quake2.client.renderer.vulkan.effects import EffectSettings
 from quake2.client.renderer.vulkan.fog import FogVolumes
 from quake2.client.renderer.vulkan.materials import (
+    LUMINANCE,
     TRANSPARENT_KINDS,
     MaterialKind,
     surface_kind,
+)
+from quake2.client.renderer.vulkan.photo_mode import (
+    PhotoMode,
+    ReferenceMode,
+    depth_of_field_enabled,
 )
 from quake2.client.renderer.vulkan.scene import (
     DepthFill,
@@ -62,7 +68,7 @@ from quake2.client.renderer.vulkan.scene import (
     particle_texels,
     surface_mesh,
 )
-from quake2.client.renderer.vulkan.sky import SKY_EDGE, load_sky, sky_rays
+from quake2.client.renderer.vulkan.sky import SKY_EDGE, load_sky, sky_box_average, sky_rays
 from quake2.client.renderer.vulkan.sky_layers import CloudSettings, SkyLayers
 from quake2.client.renderer.vulkan.space import ENVIRONMENT_SCALE as SPACE_ENVIRONMENT_SCALE
 from quake2.client.renderer.vulkan.space import PlanetMaps, bake_space
@@ -79,6 +85,7 @@ from quake2.client.renderer.vulkan.world import (
     BloomTransition,
     Bounces,
     Denoiser,
+    DepthOfField,
     Fsr,
     GodRays,
     LightingSwitches,
@@ -86,6 +93,7 @@ from quake2.client.renderer.vulkan.world import (
     Projection,
     Refraction,
     Specular,
+    StaticSky,
     SunLight,
     TextureFilter,
     ToneCurve,
@@ -154,6 +162,8 @@ CVARS = (
     # is its latitude for the clock presets.
     ("physical_sky", "physical_sky", "2", 0),
     ("physical_sky_brightness", "physical_sky_brightness", "0", 0),
+    ("envmap_brightness", "pt_envmap_brightness", "0.5", 0),
+    ("envmap_desaturate", "pt_envmap_desaturate", "0.1", 0),
     # the physical sky's clouds: whether they're drawn, how much light they
     # scatter and stop, and their phase functions' forward bias for the sun
     # and for the sky's light
@@ -182,9 +192,6 @@ CVARS = (
     ("sun_green", "sun_color_g", "1.0", 0),
     ("sun_blue", "sun_color_b", "1.0", 0),
     ("sun_bounce", "sun_bounce", "1.0", 0),
-    ("exposure", "rtx_exposure", "0", CVAR_ARCHIVE),
-    ("auto_exposure", "rtx_auto_exposure", "0", CVAR_ARCHIVE),
-    ("tone_curve", "rtx_tone_curve", "1", CVAR_ARCHIVE),
     ("tone_range", "tm_dyn_range_stops", "7", 0),
     ("tone_noise", "tm_noise_stops", "-12", 0),
     ("tone_sigma", "tm_slope_blur_sigma", "12", 0),
@@ -224,6 +231,15 @@ CVARS = (
     ("fsr_sharpness", "flt_fsr_sharpness", "0.2", CVAR_ARCHIVE),
     # Q2RTX's: the textures' level of detail, in mips (negative is sharper)
     ("texture_lod_bias", "pt_texture_lod_bias", "0", 0),
+    # Q2RTX's photo mode, while the pause command pauses the game
+    ("accumulation", "pt_accumulation_rendering", "1", CVAR_ARCHIVE),
+    ("accumulation_frames", "pt_accumulation_rendering_framenum", "500", 0),
+    # Q2RTX's depth of field
+    ("dof", "pt_dof", "1", CVAR_ARCHIVE),
+    ("aperture", "pt_aperture", "2", 0),
+    ("aperture_angle", "pt_aperture_angle", "0", 0),
+    ("aperture_type", "pt_aperture_type", "0", 0),
+    ("focus", "pt_focus", "200", 0),
     ("nearest", "pt_nearest", "0", CVAR_ARCHIVE),
     ("projection", "pt_projection", "0", CVAR_ARCHIVE),
     # Q2RTX's reflections and refractions through water, slime, glass and
@@ -309,6 +325,8 @@ class VkptCvars:
     gl_polyblend: Any = None
     physical_sky: Any = None
     physical_sky_brightness: Any = None
+    envmap_brightness: Any = None
+    envmap_desaturate: Any = None
     physical_sky_draw_clouds: Any = None
     sky_scattering: Any = None
     sky_transmittance: Any = None
@@ -329,9 +347,6 @@ class VkptCvars:
     sun_green: Any = None
     sun_blue: Any = None
     sun_bounce: Any = None
-    exposure: Any = None
-    auto_exposure: Any = None
-    tone_curve: Any = None
     tone_range: Any = None
     tone_noise: Any = None
     tone_sigma: Any = None
@@ -401,6 +416,13 @@ class VkptCvars:
     fsr_rcas: Any = None
     fsr_sharpness: Any = None
     texture_lod_bias: Any = None
+    accumulation: Any = None
+    accumulation_frames: Any = None
+    dof: Any = None
+    aperture: Any = None
+    aperture_angle: Any = None
+    aperture_type: Any = None
+    focus: Any = None
     nearest: Any = None
     projection: Any = None
     flt_taa: Any = None
@@ -431,6 +453,8 @@ class VkptCvars:
     flt_temporal_spec: Any = None
     flt_show_gradients: Any = None
     flt_fixed_albedo: Any = None
+    flt_grad_weapon: Any = None
+    flt_scale_overlay: Any = None
 
 
 @dataclass(slots=True)
@@ -554,6 +578,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
         self.menu_bloom = MenuBloom()
+        self.photo_mode = PhotoMode()
+        self.reference_mode: ReferenceMode | None = None
         self.fog = FogVolumes()
         self.sky_box: tuple[tuple[np.ndarray, ...] | None, float, tuple[float, ...]] = (
             None, 0.0, (0.0, 0.0, 0.0),
@@ -1001,6 +1027,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def draw_char_scaled(self, x: int, y: int, num: int, scale: float) -> None:
         """An 8x8 character; one above the screen's top isn't drawn."""
+        self._draw_char(x, y, num, scale, WHITE)
+
+    def _draw_char(self, x: float, y: float, num: int, scale: float,
+                   color: tuple[int, int, int, int]) -> None:
         chars = self.draw_chars
         if chars is None or y <= -8:
             return
@@ -1009,7 +1039,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if coords is None or texture is None or self.presentation is None:
             return
         size = 8 * scale
-        self.presentation.draw2d.quad(texture, x, y, size, size, *coords)
+        self.presentation.draw2d.quad(texture, x, y, size, size, *coords, color=color)
 
     def draw_tile_clear(self, x: int, y: int, w: int, h: int, name: str) -> None:
         """Repeats a tile over the rectangle, around a smaller view."""
@@ -1110,7 +1140,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             self._fill(x, y, width, height, (grey, grey, grey, 1.0))
         elif self.cvars.r_drawworld.value:
             fill = self._trace(refdef)
-        if fill is not None and self.cvars.tone_curve.value:
+        if fill is not None:
             # the tone curve mixed the blend into the traced view, as Q2RTX's
             # tone mapping does (ToneCurve.blend)
             blend = (0.0, 0.0, 0.0, 0.0)
@@ -1122,6 +1152,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 return
         if blend[3] and self.cvars.gl_polyblend.value:
             self._fill(x, y, width, height, blend)  # type: ignore[arg-type]
+        self._draw_photo_progress(refdef)
 
     def _raster(self, refdef: RefDef, fill: DepthFill | None) -> None:
         """What the tracer doesn't draw, in its place among the 2D drawing."""
@@ -1189,8 +1220,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if not physical and self.atmosphere_key is not None:
             tracer.set_sky(*self.sky_box)
             self.atmosphere_key = None
-        if not physical and not manual:
-            return None
+        if not physical:
+            self._static_sky(tracer)
+            if not manual:
+                return None
 
         # The preset aims the sun in both modes; a sky takes the sun's angular diameter
         # from its planet, the manual sun from sun_angle.
@@ -1209,10 +1242,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if not physical:
             return sun
 
-        # Q2RTX's physical-sky environment scale: two stops down at the default
-        # brightness, clamped to [-10, 2] stops. In space it's fixed.
         space = cvars.physical_sky_space.value > 0
-        env_scale = math.exp2(max(-10.0, min(2.0, cvars.physical_sky_brightness.value)) - 2.0)
+        env_scale = self._environment_scale()
         clouds = CloudSettings(
             cvars.physical_sky_draw_clouds.value != 0, cvars.sky_scattering.value,
             cvars.sky_transmittance.value, cvars.sky_phase_g.value, cvars.sky_amb_phase_g.value,
@@ -1241,9 +1272,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 mass = max(low, min(high, sky_luminance(faces)))
                 # its light samples and indirect rays clip the sky near
                 # the sun at 200 times pt_env_scale (env_map's remove_sun)
-                scale = SPACE_ENVIRONMENT_SCALE if space else env_scale
                 tracer.set_sky(faces, self.sky_box[1], self.sky_box[2], hdr=True,
-                               sky_light_mass=mass, sun_clip=SUN_CLIP * scale)
+                               sky_light_mass=mass, sun_clip=SUN_CLIP * env_scale)
                 self.atmosphere_sun = replace(sun, color=direct, orbit=space)
             except (OSError, ValueError) as error:
                 printing.printf(f"RTX atmosphere unavailable, using sky box: {error}\n")
@@ -1253,6 +1283,28 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if self.atmosphere_sun is None:
             return moving if manual else None
         return replace(self.atmosphere_sun, azimuth=moving.azimuth, elevation=moving.elevation)
+
+    def _environment_scale(self) -> float:
+        """Q2RTX's pt_env_scale: two stops down at the default
+        physical_sky_brightness, clamped to [-10, 2] stops; fixed in space."""
+        cvars = self.cvars
+        if cvars.physical_sky_space.value > 0:
+            return SPACE_ENVIRONMENT_SCALE
+        return math.exp2(max(-10.0, min(2.0, cvars.physical_sky_brightness.value)) - 2.0)
+
+    def _static_sky(self, tracer: Any) -> None:
+        """Q2RTX's static environment, with the physical sky off: the sky box
+        times pt_envmap_brightness and pt_env_scale, desaturated, and its sky
+        lights weighed by half the luminance of its mean stored colour times
+        pt_env_scale (main.c's sky_radiance)."""
+        cvars = self.cvars
+        env_scale = self._environment_scale()
+        tracer.static_sky = StaticSky(max(0.0, cvars.envmap_brightness.value) * env_scale,
+                                      cvars.envmap_desaturate.value)
+        faces = self.sky_box[0]
+        if faces is not None:
+            average = sky_box_average(faces) * env_scale * 0.5
+            tracer.sky_light_mass = float(average @ LUMINANCE)
 
     def _sun_animated(self, time: float) -> tuple[float, float] | None:
         """The animated sun's azimuth and elevation, or None when it stands
@@ -1313,6 +1365,47 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                                     cvars.sun_azimuth.value, cvars.sun_elevation.value,
                                     self.latched_time)
 
+    def _reference_mode(self, refdef: RefDef, sun: SunLight | None) -> ReferenceMode | None:
+        """Q2RTX's photo mode, while the pause command pauses the game with
+        pt_accumulation_rendering on. The view's size, camera and sun are
+        its key: a change starts the average again."""
+        paused = self.ri.paused_by_command is not None and self.ri.paused_by_command()
+        cvars = self.cvars
+        # Q2RTX's accumulation_cvar_changed: the depth of field restarts it
+        lens = (cvars.dof.value, cvars.aperture.value, cvars.aperture_type.value,
+                cvars.aperture_angle.value, cvars.focus.value)
+        key = (refdef.x, refdef.y, refdef.width, refdef.height, tuple(refdef.vieworg),
+               tuple(refdef.viewangles), refdef.fov_x, sun, lens)
+        return self.photo_mode.evaluate(
+            paused and self.cvars.accumulation.value > 0,
+            self.cvars.accumulation_frames.value, self.cvars.reflect_refract.value, key,
+        )
+
+    def _draw_photo_progress(self, refdef: RefDef) -> None:
+        """Q2RTX's progress line, centred above the view, with
+        pt_accumulation_rendering 1."""
+        if self.reference_mode is None or self.cvars.accumulation.value != 1:
+            return
+        text, alpha = self.photo_mode.progress(self.cvars.accumulation_frames.value)
+        if alpha <= 0.0:
+            return
+        scale = 2.0
+        x = refdef.x + (refdef.width - len(text) * 8 * scale) / 2
+        y = refdef.y + 60
+        opacity = round(255 * alpha)
+        lines = [(x, y, text)]
+        if self.cvars.dof.value:
+            # Q2RTX's lens settings, at the left; its freecam's mouse wheel
+            # sets them, which the port doesn't have: the cvars do
+            left, top = refdef.x + 10, refdef.y + refdef.height - 110
+            lines += [(left, top, f"Focal Distance: {self.cvars.focus.value:.1f}"),
+                      (left, top + 20, f"Aperture: {self.cvars.aperture.value:.2f}")]
+        for color, offset in (((0, 0, 0, opacity), scale), ((255, 255, 255, opacity), 0.0)):
+            for line_x, line_y, line in lines:
+                for index, char in enumerate(line):
+                    self._draw_char(line_x + index * 8 * scale + offset, line_y + offset,
+                                    ord(char), scale, color)
+
     def _screen_blend(self, refdef: RefDef) -> tuple[float, float, float, float]:
         """The refdef's full-screen blend for the tone curve: Q2RTX's
         tm_blend_enable turns it off."""
@@ -1358,33 +1451,55 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 blend_fade=cvars.blend_fade.value,
                 blend_distance=cvars.blend_distance.value,
                 blend_max_alpha=cvars.blend_max_alpha.value,
-            ) if cvars.tone_curve.value else None
+            )
+            # flt_enable 0 keeps the denoiser's fields, unfiltered, and no
+            # TAA (Q2RTX's evaluate_taa_settings leaves AA_MODE_OFF)
             denoiser = Denoiser(**{
                 setting.name: getattr(cvars, f"flt_{setting.name}").value
                 for setting in fields(Denoiser)
-            }) if cvars.flt_enable.value else None
+            })
             sun = self._frame_sun(refdef.time)
+            reference = self.reference_mode = self._reference_mode(refdef, sun)
+            filtered = bool(cvars.flt_enable.value) and reference is None
+            if not filtered:
+                denoiser = replace(denoiser, taa=0.0)
+            reflect_refract = (int(cvars.reflect_refract.value) if reference is None
+                               else reference.reflect_refract)
+            bounces = (Bounces(cvars.num_bounce_rays.value, cvars.sun_bounce_range.value)
+                       if reference is None
+                       else Bounces(reference.num_bounce_rays, reference.sun_bounce_range))
+            anti_flicker, ndf_trim, lod_bias = (
+                (cvars.specular_anti_flicker.value, cvars.ndf_trim.value,
+                 cvars.texture_lod_bias.value) if reference is None
+                else (reference.specular_anti_flicker, reference.ndf_trim,
+                      reference.texture_lod_bias)
+            )
             self.trace_view(
                 refdef, 2, all_primary=True, sun=sun,
-                exposure=max(-8.0, min(8.0, cvars.exposure.value)),
-                auto_exposure=bool(cvars.auto_exposure.value),
                 exposure_percentiles=(cvars.low_percentile.value, cvars.high_percentile.value),
                 lightstyles=refdef.lightstyles,
                 preview_lamp=False,
                 bloom=bloom,
                 tone_curve=tone_curve,
                 denoiser=denoiser,
-                refraction=Refraction(int(cvars.reflect_refract.value),
+                filtered=filtered,
+                accumulate=0.0 if reference is None else reference.blend,
+                depth_of_field=DepthOfField(
+                    cvars.aperture.value, cvars.focus.value, cvars.aperture_type.value,
+                    cvars.aperture_angle.value,
+                ) if depth_of_field_enabled(cvars.dof.value, reference is not None, filtered,
+                                            cvars.projection.value) else None,
+                refraction=Refraction(reflect_refract,
                                       max(0.0, cvars.water_density.value),
                                       cvars.caustics.value != 0),
-                bounces=Bounces(cvars.num_bounce_rays.value, cvars.sun_bounce_range.value),
+                bounces=bounces,
                 specular=Specular(
                     cvars.direct_roughness_threshold.value,
                     cvars.fake_roughness_threshold.value,
-                    cvars.specular_anti_flicker.value,
+                    anti_flicker,
                     cvars.sun_specular.value,
                     cvars.specular_mis.value != 0,
-                    cvars.ndf_trim.value,
+                    ndf_trim,
                     cvars.toksvig.value,
                 ),
                 lighting=LightingSwitches(
@@ -1407,11 +1522,11 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 weapon=ViewWeapon(cvars.r_gunfov.value, int(cvars.hand.value)),
                 # Q2RTX shows the cameras only with reflections and
                 # refractions on; otherwise the monitors are screens.
-                show_cameras=cvars.cameras.value != 0 and cvars.reflect_refract.value > 0,
+                show_cameras=cvars.cameras.value != 0 and reflect_refract > 0,
                 light_stats=cvars.light_stats.value != 0,
                 fsr=Fsr(int(cvars.fsr_enable.value), cvars.fsr_easu.value != 0,
                         cvars.fsr_rcas.value != 0, cvars.fsr_sharpness.value),
-                texture_lod_bias=cvars.texture_lod_bias.value,
+                texture_lod_bias=lod_bias,
                 texture_filter=TextureFilter.from_cvar(cvars.nearest.value),
                 projection=Projection.from_cvar(cvars.projection.value),
                 effects=EffectSettings(

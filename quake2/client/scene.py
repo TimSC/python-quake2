@@ -189,3 +189,6 @@ class RefImport:
     request_restart: Any = None
     init_graphics: Any = None
     desktop_mode: Any = None
+    # whether the pause command paused the game, with no menu or console
+    # up (Q2RTX's cl_paused 2, which starts vkpt's photo mode)
+    paused_by_command: Any = None

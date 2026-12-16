@@ -41,6 +41,13 @@ def _load_face(read: Callable[[str], bytes], path: str) -> np.ndarray | None:
     return None
 
 
+def sky_box_average(faces: tuple[np.ndarray, ...]) -> np.ndarray:
+    """Q2RTX's avg_envmap_color: the mean of the sky box's stored (sRGB)
+    colour over all its faces' pixels, from 0 to 1."""
+    pixels = np.concatenate([face[..., :3].reshape(-1, 3) for face in faces])
+    return pixels.mean(axis=0) / 255.0
+
+
 def load_sky(read: Callable[[str], bytes], name: str) -> tuple[np.ndarray, ...] | None:
     """The sky box's faces in the tracer's layout, turned as Q2RTX shows
     them, or None when a face is missing. Each face comes from the first

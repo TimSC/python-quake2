@@ -38,7 +38,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 light_styles[64];
     // The previous frame's styles: gradient samples choose lights with them.
     vec4 previous_light_styles[64];
-    vec4 filter_settings[7];
+    vec4 filter_settings[9];
     // Reflection and refraction (world.py's REFRACT_ROW): the bounces, the
     // time, the camera's medium and the water density.
     vec4 refraction;
@@ -83,13 +83,17 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // statistics (0 with pt_light_stats off) and this frame's of three.
     uvec4 light_counts;
     // world.py's VIEW_ROW: Q2RTX's pt_nearest (TextureFilter), the walls'
-    // and models' texture filter, and pt_projection (Projection).
+    // and models' texture filter, and pt_projection (Projection); then the
+    // sky box's scale and desaturation (StaticSky).
     vec4 view_settings;
     // Q2RTX's switches for taking the lighting apart (world.py's
     // LightingSwitches): pt_direct_polygon_lights, pt_direct_dyn_lights,
     // pt_direct_sun_light and pt_bump_scale; then pt_indirect_polygon_lights,
     // pt_indirect_dyn_lights, pt_roughness_override and pt_metallic_override.
     vec4 lighting_switches[2];
+    // Q2RTX's depth of field (world.py's DepthOfField): pt_aperture (0 for
+    // none), pt_focus, pt_aperture_type and pt_aperture_angle
+    vec4 depth_of_field;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -183,6 +187,12 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousReflectionHistory {
 // Where a ray splits at water or glass the fields take different paths.
 // Denoised frames keep each path in its own field. The frame's width is even.
 #define CHECKERBOARD (history_info.y != 0.0)
+// Q2RTX's flt_enable 0 (filter_settings[7].w): the fields are composited
+// as traced, without the filter, and the screen's pixels swap fields each
+// frame (pt_swap_checkerboard, filter_settings[7].z), so both of a split
+// ray's paths reach every pixel over the TAA's frames.
+#define UNFILTERED (CHECKERBOARD && filter_settings[7].w != 0.0)
+#define FIELD_SWAP (filter_settings[7].z != 0.0)
 const int NO_FIELD = -1;
 const int EVEN_FIELD = 0;  // the left half
 const int ODD_FIELD = 1;   // the right half
@@ -192,7 +202,7 @@ const int ODD_FIELD = 1;   // the right half
 uvec2 checker_to_flat(uvec2 position, uvec2 size) {
     uint half_width = size.x / 2u;
     bool right_half = position.x >= half_width;
-    bool even = !right_half;
+    bool even = right_half == FIELD_SWAP;
     uint column = 2u * (position.x - (right_half ? half_width : 0u));
     uint parity = position.y & 1u;
     return uvec2(even ? column + parity : column + 1u - parity, position.y);
@@ -1362,7 +1372,12 @@ vec3 sky(vec3 direction) {
     }
     vec3 top = mix(srgb_to_linear(top_left.rgb), srgb_to_linear(top_right.rgb), f.x);
     vec3 bottom = mix(srgb_to_linear(bottom_left.rgb), srgb_to_linear(bottom_right.rgb), f.x);
-    return mix(top, bottom, f.y);
+    // Q2RTX's static environment (env_map with the physical sky off):
+    // desaturated by pt_envmap_desaturate, times pt_envmap_brightness and
+    // pt_env_scale
+    vec3 color = mix(top, bottom, f.y);
+    float average = (color.r + color.g + color.b) / 3.0;
+    return mix(color, vec3(average), view_settings.w) * view_settings.z;
 }
 
 // The sky as Q2RTX's light samples and indirect rays see it (env_map with
@@ -2336,7 +2351,11 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     caustics_medium = NO_CAUSTICS;
     if (bounces && any(greaterThan(first.weight, vec3(0.0)))) {
         if (!first.specular) {
-            first.direction = diffuse_bounce_direction(denoise ? geometric : normal, denoise, seed);
+            // Q2RTX's SH channel takes uniformish directions about the
+            // geometric normal; without the filter, cosine ones about the
+            // shading normal, as without the denoiser.
+            bool sh = denoise && !UNFILTERED;
+            first.direction = diffuse_bounce_direction(sh ? geometric : normal, sh, seed);
             float vo_h = max(0.0, dot(-direction, normalize(first.direction - direction)));
             first.weight *= 1.0 - fresnel(surface_f0, vo_h, surface_specular_factor);
             if (bounce_settings.x < 1.0) {
@@ -2352,7 +2371,7 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
             result.reflection.rgb = stored_rgbe(stored + finite_light(incoming / reflectivity))
                                     * reflectivity;
         } else {
-            if (denoise) {
+            if (denoise && !UNFILTERED) {
                 add_indirect_sh(incoming, first.direction, result.indirect_sh,
                                 result.indirect_chroma);
             }
@@ -3064,6 +3083,38 @@ vec3 god_rays(vec3 origin, vec3 direction, float distance, vec3 throughput, int 
     return color;
 }
 
+// Q2RTX's get_primary_ray with pt_aperture: a point of the aperture,
+// across the view's right and up, and the direction from it through the
+// ray's point on the focal plane (direction is updated).
+vec3 aperture_ray(inout vec3 direction, inout uint seed) {
+    vec3 forward = normalize(forward_height.xyz);
+    vec3 right_axis = normalize(right.xyz);
+    vec3 up_axis = normalize(up.xyz);
+    vec3 focal_point = direction * (depth_of_field.y / dot(direction, forward));
+    vec2 uv = vec2(sample_random(seed), sample_random(seed));
+    vec2 planar;
+    float sides = depth_of_field.z;
+    if (sides < 3.0) {
+        // sample_disk
+        planar = vec2(cos(6.2831853 * uv.x), sin(6.2831853 * uv.x)) * sqrt(uv.y);
+    } else {
+        // a point in one of the polygon's triangles about its centre
+        float triangle = uv.x * sides;
+        uv.x = fract(triangle);
+        triangle = floor(triangle);
+        float root = sqrt(uv.x);
+        vec2 bary = vec2(root * (1.0 - uv.y), root * uv.y);
+        float section = 6.2831853 / sides;
+        float a1 = section * (triangle + depth_of_field.w);
+        float a2 = section * (triangle + depth_of_field.w + 1.0);
+        planar = bary.x * vec2(cos(a1), sin(a1)) + bary.y * vec2(cos(a2), sin(a2));
+    }
+    planar *= depth_of_field.x;
+    vec3 offset = planar.x * right_axis + planar.y * up_axis;
+    direction = normalize(focal_point - offset);
+    return offset;
+}
+
 bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance) {
     uint index = pixel.y * size.x + pixel.x;
     int field = !CHECKERBOARD ? NO_FIELD : pixel.x < size.x / 2u ? EVEN_FIELD : ODD_FIELD;
@@ -3073,8 +3124,13 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     vec3 spread_x = cross(primary_direction, normalize(ray + camera_step_x));
     vec3 spread_y = cross(primary_direction, normalize(ray + camera_step_y));
     camera_cone_angle = sqrt(max(dot(spread_x, spread_x), dot(spread_y, spread_y)));
+    vec3 camera_origin = origin_width.xyz;
+    if (depth_of_field.x > 0.0 && expected_distance <= 0.0) {
+        camera_origin += aperture_ray(primary_direction, seed);
+        ray = primary_direction * length(ray);
+    }
     int cluster;
-    CameraPath path = CameraPath(origin_width.xyz, primary_direction, vec3(1.0), 0.0,
+    CameraPath path = CameraPath(camera_origin, primary_direction, vec3(1.0), 0.0,
                                  int(refraction.z), false, -1, field, false,
                                  SideSample(vec3(0.0), vec3(0.0), vec3(0.0)), vec3(0.0));
     // Q2RTX's camera rays see the transparent surfaces, and so do the
@@ -3227,7 +3283,11 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             color = sample_value.color * path.throughput;
             reflection = sample_value.reflection;
             reflection.rgb *= path.throughput;
-            if (denoise) {
+            if (UNFILTERED) {
+                // Q2RTX's flt_enable 0 keeps the bounce's light as a colour
+                // in the SH channel (indirect_lighting.rgen)
+                indirect_sh = vec4(sample_value.indirect, 0.0);
+            } else if (denoise) {
                 indirect_sh = sample_value.indirect_sh;
                 indirect_chroma = sample_value.indirect_chroma;
             } else {
@@ -3383,7 +3443,14 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
     vec2 brightest = max(gradient_luminance, previous_luminance);
     vec2 change = abs(gradient_luminance - previous_luminance)
                   / mix(brightest, vec2(1.0), equal(brightest, vec2(0.0)));
-    history_bits[slot].yz = floatBitsToUint(change * change);
+    vec2 gradients = change * change;
+    // Q2RTX's asvgf_gradient_img: the view weapon moves a lot, and slow
+    // lighting on it is better than noise, so its specular gradient is
+    // scaled by flt_grad_weapon (filter_settings[7].x).
+    if (viewer_mask == WEAPON_MASK) {
+        gradients.y *= filter_settings[7].x;
+    }
+    history_bits[slot].yz = floatBitsToUint(gradients);
 }
 
 void main() {

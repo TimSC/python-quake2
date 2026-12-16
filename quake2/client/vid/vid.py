@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
-from quake2.client import scene
+from quake2.client import scene, state
 from quake2.client.renderer import dispatch, interface
 from quake2.client.vid import window
 from quake2.engine import printing
@@ -238,7 +238,15 @@ class Video:
         # Yamagi's, for gl3
         ri.init_graphics = window.game_window.init_graphics
         ri.desktop_mode = window.game_window.desktop_mode
+        ri.paused_by_command = self.paused_by_command
         return ri
+
+    def paused_by_command(self) -> bool:
+        """Whether the game is paused with the view in play: the pause
+        command's (Q2RTX's cl_paused 2), not a menu's or the console's,
+        which set paused too in a single player game."""
+        return (self.client.engine.cvars.value("paused") != 0
+                and self.client.persistent.key_dest == state.KeyDest.GAME)
 
     def write_screenshot(self, width: int, height: int, comp: int, data: Any) -> None:
         """The screenshot command: width x height pixels of comp bytes (RGB or

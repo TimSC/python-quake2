@@ -357,12 +357,47 @@ def test_synth_emissive_and_threshold_parse_as_attributes() -> None:
     )
     glow = materials["textures/glow"]
     assert glow.is_light and glow.synth_emissive
-    # The threshold defaults to Q2RTX's pt_surface_lights_threshold (215).
-    assert glow.emissive_threshold == 215
+    # Unset, the threshold is pt_surface_lights_threshold's (SurfaceLights).
+    assert glow.emissive_threshold is None
     custom = materials["textures/custom"]
     assert custom.synth_emissive and custom.emissive_threshold == 90
     plain = materials["textures/plain"]
-    assert not plain.synth_emissive and plain.emissive_threshold == 215
+    assert not plain.synth_emissive and plain.emissive_threshold is None
+
+
+def test_surface_light_settings_follow_q2rtxs_cvars() -> None:
+    from q2data.bsp import SurfaceFlags
+
+    from quake2.client.renderer.vulkan.materials import (
+        Material,
+        SurfaceLights,
+        synthesizes_surface_light,
+    )
+
+    light, warp = int(SurfaceFlags.LIGHT), int(SurfaceFlags.LIGHT | SurfaceFlags.WARP)
+    custom, defined = Material(), Material(defined=True)
+    # pt_enable_surface_lights: 0 none, 1 textures no material file names, 2 all
+    assert synthesizes_surface_light(custom, light, 300)
+    assert not synthesizes_surface_light(defined, light, 300)
+    assert synthesizes_surface_light(defined, light, 300, SurfaceLights(enable=2))
+    assert not synthesizes_surface_light(custom, light, 300, SurfaceLights(enable=0))
+    # pt_enable_surface_lights_warp
+    assert not synthesizes_surface_light(custom, warp, 300)
+    assert synthesizes_surface_light(custom, warp, 300, SurfaceLights(warp=1))
+
+    # pt_surface_lights_fake_emissive_algo: the diffuse, its bright pixels, or none
+    base = np.zeros((4, 4, 4), np.uint8)
+    base[1, 1] = (250, 250, 250, 255)
+    base[2, 2] = (180, 180, 180, 255)
+    assert SurfaceLights(fake_emissive=0).emissive_map(base, custom) is base
+    assert SurfaceLights(fake_emissive=2).emissive_map(base, custom) is None
+    # pt_surface_lights_threshold, unless the material sets its own
+    high = SurfaceLights().emissive_map(base, custom)
+    low = SurfaceLights(threshold=100).emissive_map(base, custom)
+    own = SurfaceLights().emissive_map(base, Material(emissive_threshold=100))
+    assert high is not None and low is not None and own is not None
+    assert low.sum() > high.sum()
+    assert np.array_equal(own, low)
 
 
 def test_synthesize_emissive_grows_bright_pixels_into_a_glow() -> None:
@@ -517,3 +552,25 @@ def test_normal_maps_are_brought_to_unit_length_as_q2rtx_uploads_them() -> None:
     assert result[1, 0, :3].tolist() == [218, 218, 0]
     assert result[0, 1, 0] == pytest.approx(255 * (0.5 + 0.5 / np.sqrt(2)), abs=1)
     assert result[..., 3].tolist() == [[7, 200], [9, 255]]
+
+
+def test_a_bsp_lights_radiance_is_its_value_times_pt_bsp_radiance_scale() -> None:
+    # Q2RTX's compute_emissive doesn't clip a bright light's value.
+    from quake2.client.renderer.vulkan.materials import SurfaceLights
+    from quake2.client.renderer.vulkan.mesh import world_mesh
+    from quake2.client.renderer.vulkan.world import _world_data
+    from tests.q2data.builders import TEXTURE, box_room
+
+    bsp = box_room()
+    bsp.texinfo[0]["flags"] = 1
+    bsp.texinfo[0]["value"] = 50000
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    pack = bright_pack(TEXTURE, "")
+    surfaces, _ = _world_data(missing, bsp, [world_mesh(bsp)], pack)
+    assert surfaces[:, 0, 3].max() == pytest.approx(50.0)
+    scaled, _ = _world_data(missing, bsp, [world_mesh(bsp)], pack,
+                            SurfaceLights(bsp_radiance_scale=0.002))
+    assert scaled[:, 0, 3].max() == pytest.approx(100.0)

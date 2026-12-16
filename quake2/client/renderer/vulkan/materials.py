@@ -20,13 +20,7 @@ MAX_TEXTURE_EDGE = 512
 # its own emissive_threshold glows above this 8-bit brightness (material.c).
 DEFAULT_EMISSIVE_THRESHOLD = 215
 
-# Q2RTX's pt_enable_surface_lights and pt_enable_surface_lights_warp
-# defaults (bsp_mesh_register_textures): a LIGHT surface with no emissive
-# map glows from a synthesized one only when no material file names its
-# texture (2 would take those too), and never when it warps (water,
-# slime, and the lights some maps make of warped textures).
-SURFACE_LIGHTS = 1
-SURFACE_LIGHTS_WARP = False
+
 
 # The kind names material.c's materialKinds[] table parses from a material
 # file. The rest (TRANSPARENT, EXPLOSION, the model kinds) are derived at
@@ -120,7 +114,8 @@ class Material:
     chrome: bool = False
     kind: MaterialKind = MaterialKind.REGULAR
     synth_emissive: bool = False
-    emissive_threshold: int = DEFAULT_EMISSIVE_THRESHOLD
+    # None: pt_surface_lights_threshold's (SurfaceLights.threshold)
+    emissive_threshold: int | None = None
     # named in a material file (Q2RTX's source_matfile)
     defined: bool = False
 
@@ -199,7 +194,7 @@ _EMISSIVE_BLUR = (
     0.175713, 0.121703, 0.065984, 0.028002, 0.0093,
 )
 _EMISSIVE_SMOOTH = (0.157731, 0.684538, 0.157731)
-_LUMINANCE = np.array((0.2126, 0.7152, 0.0722), dtype=np.float32)
+LUMINANCE = np.array((0.2126, 0.7152, 0.0722), dtype=np.float32)
 
 
 def _decode_srgb(rgb: np.ndarray) -> np.ndarray:
@@ -245,21 +240,68 @@ def _upscale_2x(image: np.ndarray) -> np.ndarray:
     return scaled
 
 
-def synthesizes_surface_light(material: Material, flags: int, value: int) -> bool:
+@dataclass(frozen=True, slots=True)
+class SurfaceLights:
+    """Q2RTX's settings for the lights it makes of BSP LIGHT surfaces,
+    read when a map loads (its CVAR_FILES cvars reload the renderer's
+    resources when they change; here they take effect at the next map).
+
+    - enable (pt_enable_surface_lights): a LIGHT surface with no emissive
+      map glows from a synthesized one: 0 never, 1 when no material file
+      names its texture, 2 always.
+    - warp (pt_enable_surface_lights_warp): nonzero takes the warped
+      surfaces (water, slime) too.
+    - fake_emissive (pt_surface_lights_fake_emissive_algo): the synthesized
+      map is 0 the diffuse texture itself, 1 its bright pixels
+      (synthesize_emissive), anything else none, so the surface gives no
+      light.
+    - threshold (pt_surface_lights_threshold): the brightness above which
+      a pixel glows, where the material sets no emissive_threshold.
+    - bsp_radiance_scale (pt_bsp_radiance_scale): a LIGHT surface's
+      emissive factor per unit of its light value.
+    """
+
+    enable: int = 1
+    warp: int = 0
+    fake_emissive: int = 1
+    threshold: int = DEFAULT_EMISSIVE_THRESHOLD
+    bsp_radiance_scale: float = 0.001
+
+    def emissive_map(self, base: np.ndarray, material: Material) -> np.ndarray | None:
+        """Q2RTX's get_fake_emissive_image for a material's diffuse."""
+        if self.fake_emissive == 0:
+            return base
+        if self.fake_emissive != 1:
+            return None
+        threshold = (material.emissive_threshold if material.emissive_threshold is not None
+                     else self.threshold)
+        return synthesize_emissive(base, threshold)
+
+
+# Q2RTX's cvar defaults.
+DEFAULT_SURFACE_LIGHTS = SurfaceLights()
+
+
+def synthesizes_surface_light(
+    material: Material, flags: int, value: int, settings: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
+) -> bool:
     """Whether Q2RTX gives a surface of these texinfo flags and light value a
     synthesized emissive map (bsp_mesh_register_textures): a LIGHT surface
-    that isn't sky or NODRAW, with a light value, under SURFACE_LIGHTS and
-    SURFACE_LIGHTS_WARP."""
+    that isn't sky or NODRAW, with a light value, as settings allow."""
     if flags & (SurfaceFlags.LIGHT | SurfaceFlags.SKY | SurfaceFlags.NODRAW) != SurfaceFlags.LIGHT:
         return False
-    if not value or not SURFACE_LIGHTS:
+    if not value or not settings.enable:
         return False
-    if material.defined and SURFACE_LIGHTS < 2:
+    if material.defined and settings.enable < 2:
         return False
-    return SURFACE_LIGHTS_WARP or not flags & SurfaceFlags.WARP
+    return bool(settings.warp) or not flags & SurfaceFlags.WARP
 
 
-def surface_light_textures(bsp: Bsp, definitions: Mapping[str, Material]) -> set[str]:
+def surface_light_textures(
+    bsp: Bsp,
+    definitions: Mapping[str, Material],
+    settings: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
+) -> set[str]:
     """The keys (``textures/<name>``, lower case) of the textures Q2RTX turns
     into lights before it meshes the map (bsp_mesh_register_textures): those
     with any texinfo that ``synthesizes_surface_light``."""
@@ -268,7 +310,7 @@ def surface_light_textures(bsp: Bsp, definitions: Mapping[str, Material]) -> set
         key = f"textures/{record['texture'].decode('latin-1')}".lower()
         material = definitions.get(key, Material())
         if key not in lights and synthesizes_surface_light(
-            material, int(record["flags"]), int(record["value"])
+            material, int(record["flags"]), int(record["value"]), settings
         ):
             lights.add(key)
     return lights
@@ -280,12 +322,16 @@ def as_surface_light(material: Material) -> Material:
     return replace(material, is_light=True, default_radiance=0.0)
 
 
-def with_surface_lights(bsp: Bsp, definitions: Mapping[str, Material]) -> dict[str, Material]:
+def with_surface_lights(
+    bsp: Bsp,
+    definitions: Mapping[str, Material],
+    settings: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
+) -> dict[str, Material]:
     """``definitions`` with the textures Q2RTX turns into lights made lights.
     Q2RTX does this before meshing, so a translucent LIGHT surface stays
     opaque (surface_kind)."""
     lit = dict(definitions)
-    for key in surface_light_textures(bsp, definitions):
+    for key in surface_light_textures(bsp, definitions, settings):
         lit[key] = as_surface_light(definitions.get(key, Material()))
     return lit
 
@@ -302,7 +348,7 @@ def synthesize_emissive(
         return base
     rgb = base[..., :3]
     linear = _decode_srgb(rgb.astype(np.float32) / 255.0)
-    luminance = linear @ _LUMINANCE
+    luminance = linear @ LUMINANCE
     bright = rgb.max(axis=2) >= min(max(threshold, 0), 255)
     mask = _blur(np.where(bright, luminance, 0.0), _EMISSIVE_BLUR)
     peak = float(luminance.max())
@@ -319,8 +365,12 @@ def synthesize_emissive(
 class RtxMaterials:
     """A renderer-only asset source. Other engine files keep their search path."""
 
-    def __init__(self, source: ZipArchive | Callable[[str], bytes], map_name: str) -> None:
+    def __init__(
+        self, source: ZipArchive | Callable[[str], bytes], map_name: str,
+        surface_lights: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
+    ) -> None:
         self.read = source.read if isinstance(source, ZipArchive) else source
+        self.surface_lights = surface_lights
         self.definitions: dict[str, Material] = {}
         for name in ("materials/baseq2.mat", f"maps/{map_name}.mat"):
             try:
@@ -339,7 +389,7 @@ class RtxMaterials:
         if material.synth_emissive and emissive is None and base is not None:
             # Q2RTX's MAT_SynthesizeEmissive: a light texture with no emissive
             # map of its own glows from a fake one built out of its diffuse.
-            emissive = synthesize_emissive(base, material.emissive_threshold)
+            emissive = self.surface_lights.emissive_map(base, material)
         normal = self._image(name, material.texture_normals, "_n.tga")
         return material, base, emissive, normal
 

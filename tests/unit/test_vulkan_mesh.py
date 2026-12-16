@@ -220,9 +220,12 @@ def test_sun_changes_reset_lighting_history_but_exposure_does_not() -> None:
     np.testing.assert_array_equal(current[SUN_ROW + 1], [2, 1, 0, 0.5])
     assert _history_mode(current, previous, True) == HistoryMode.RESET
 
+    # a set sun shines no more, but keeps its direction for the sky's sun
+    # clip (Q2RTX's sun_direction_envmap)
     current = previous.copy()
     SunLight(90, -30, 1, (2, 1, 0)).write(current)
-    np.testing.assert_array_equal(current, previous)
+    np.testing.assert_allclose(current[SUN_ROW], [0, np.sqrt(0.75), -0.5, 0], atol=1e-7)
+    np.testing.assert_array_equal(current[SUN_ROW + 1], previous[SUN_ROW + 1])
 
     # from orbit the sun doesn't set; and it turns with the sky
     SunLight(90, -30, 1, (2, 1, 0), orbit=True).write(current, (0, 0, 1), np.pi / 2)
@@ -403,6 +406,19 @@ def test_denoiser_settings_fill_the_filter_rows_in_the_shaders_order() -> None:
         range(len(unpacked)))
 
 
+def test_the_weapon_gradient_and_overlay_scales_are_q2rtxs() -> None:
+    from pathlib import Path
+
+    from quake2.client.renderer.vulkan.world import Denoiser
+
+    # global_ubo.h's flt_grad_weapon and flt_scale_overlay
+    assert Denoiser().grad_weapon == 0.25
+    assert Denoiser().scale_overlay == 1.0
+    shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
+    assert "gradients.y *= filter_settings[7].x;" in (shaders / "world.comp").read_text()
+    assert "transparent *= flt_scale_overlay;" in (shaders / "asvgf.comp").read_text()
+
+
 def test_denoiser_frame_rows_agree_between_the_shaders_and_the_tracer() -> None:
 
     from quake2.client.renderer.vulkan.world import DENOISE_FRAME_BYTES_PER_PIXEL
@@ -419,14 +435,29 @@ def test_denoiser_passes_run_in_q2rtx_order() -> None:
 
     # None is world.comp's gradient shading; the rest are asvgf.comp's.
     assert [stage.variant for stage in DENOISE_PASSES] == [
-        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18, 19, 20,
+        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18, 19, 20, 21,
     ]
     full_resolution = [stage.variant for stage in DENOISE_PASSES if not stage.low_resolution]
-    assert full_resolution == [9, 15, 16, 17, 18, 19, 20]
+    assert full_resolution == [9, 15, 16, 17, 18, 19, 20, 21]
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/asvgf.comp").read_text()
     assert re.search(r"const int INTERLEAVE = 19;", shader)
     assert re.search(r"const int TAA = 20;", shader)
+    assert re.search(r"const int COMPOSITE = 21;", shader)
+
+
+def test_flt_enable_0_composites_the_fields_unfiltered_before_the_taa() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        DENOISE_PASSES,
+        FILTERED_PASSES,
+        UNFILTERED_PASSES,
+    )
+
+    # Q2RTX's main.c: vkpt_compositing in place of vkpt_asvgf_filter (and
+    # no gradient samples), then vkpt_interleave and vkpt_taa
+    assert [DENOISE_PASSES[index].variant for index in UNFILTERED_PASSES] == [21, 19, 20]
+    assert [DENOISE_PASSES[index].variant for index in FILTERED_PASSES][-2:] == [19, 20]
+    assert 21 not in [DENOISE_PASSES[index].variant for index in FILTERED_PASSES]
 
 
 def test_checkerboard_fields_cover_the_screen_once() -> None:
@@ -451,9 +482,11 @@ def test_checkerboard_mapping_matches_the_shaders() -> None:
     shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
     for name in ("asvgf.comp", "world.comp"):
         text = (shaders / name).read_text()
-        assert "bool even = !right_half;" in text
-        assert "field_swap(" not in text
-    assert "bool even = (pixel.x & 1) == (pixel.y & 1);" in (shaders / "asvgf.comp").read_text()
+        # Q2RTX's pt_swap_checkerboard, as world.py's checker_to_flat
+        assert re.search(r"bool even = right_half == (FIELD_SWAP|field_swap);", text)
+    asvgf = (shaders / "asvgf.comp").read_text()
+    assert "bool even = (pixel.x & 1) == (pixel.y & 1);" in asvgf
+    assert "(even != field_swap ? 0 : size.x / 2)" in asvgf
     assert "bool left = even != (fill.depth.z != 0.0);" in (
         shaders / "depthfill.frag").read_text()
 
@@ -539,15 +572,17 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-16:]
-    assert tail[-6:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-17:]
+    assert tail[-7:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
                          ("blue_noise", ""), ("instance_motion", ""), ("light_counts", ""),
-                         ("view_settings", ""), ("lighting_switches", "2")]
+                         ("view_settings", ""), ("lighting_switches", "2"),
+                         ("depth_of_field", "")]
     assert world.MOTION_ROW == world.NOISE_ROW + 1
     assert world.VIEW_ROW == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
     assert world.LIGHTING_ROW == world.VIEW_ROW + 1
-    assert world.FRAME_ROWS == world.LIGHTING_ROW + 2
-    assert tail[:-6] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
+    assert world.DOF_ROW == world.LIGHTING_ROW + 2
+    assert world.FRAME_ROWS == world.DOF_ROW + 1
+    assert tail[:-7] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),

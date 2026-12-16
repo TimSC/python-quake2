@@ -388,7 +388,11 @@ class EngineFileSystem:
 
     # the archives
 
-    def _load_pak(self, path: str) -> Pack | None:
+    # A broken pack in a game directory is fatal, as Yamagi's FS_LoadPAK and
+    # FS_LoadPK3 make it; add_pack passes fatal=False, so a bad rtx_media
+    # path only leaves the pack unmounted.
+
+    def _load_pak(self, path: str, fatal: bool = True) -> Pack | None:
         if not os.path.isfile(path):
             return None
         try:
@@ -396,6 +400,8 @@ class EngineFileSystem:
         except OSError:
             return None
         except FormatError as err:
+            if not fatal:
+                return None
             reason = "is not a pack file" if str(err) == "not a pack file" else "is too short."
             printing.error(ERR_FATAL, "%s: '%s' %s", "FS_LoadPAK", path, reason)
             return None
@@ -406,17 +412,21 @@ class EngineFileSystem:
                  for e in archive.entries]
         return self._added(Pack(path[:MAX_OSPATH - 1], archive, files=files))
 
-    def _load_pk3(self, path: str) -> Pack | None:
+    def _load_pk3(self, path: str, fatal: bool = True) -> Pack | None:
         if not os.path.isfile(path):
             return None
         try:
             archive = archives.ZipArchive(path)
         except (OSError, FormatError):
+            if not fatal:
+                return None
             printing.error(ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPK3",
                                path)
             return None
         if len(archive) <= 0:
             archive.close()
+            if not fatal:
+                return None
             printing.error(ERR_FATAL, "%s: '%s' has %i files", "FS_LoadPK3", path,
                                len(archive))
             return None
@@ -428,8 +438,10 @@ class EngineFileSystem:
         printing.printf("Added packfile '%s' (%i files).\n", pack.name, pack.num_files)
         return pack
 
-    def _load_pack(self, path: str, reader: Any) -> Pack | None:
-        return self._load_pak(path) if reader is archives.PakArchive else self._load_pk3(path)
+    def _load_pack(self, path: str, reader: Any, fatal: bool = True) -> Pack | None:
+        if reader is archives.PakArchive:
+            return self._load_pak(path, fatal)
+        return self._load_pk3(path, fatal)
 
     def _free_search_paths(self, start: int, end: int) -> None:
         for search in self.search_paths[start:end]:
@@ -447,7 +459,7 @@ class EngineFileSystem:
         for suffix, reader in q2fs.PACK_TYPES:
             if not lowered.endswith(suffix):
                 continue
-            pack = self._load_pack(path, reader)
+            pack = self._load_pack(path, reader, fatal=False)
             if pack is None:
                 return None
             pack.sort()

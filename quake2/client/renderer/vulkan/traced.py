@@ -47,6 +47,7 @@ from quake2.client.renderer.vulkan.materials import (
     Material,
     MaterialKind,
     RtxMaterials,
+    SurfaceLights,
     parse_materials,
 )
 from quake2.client.renderer.vulkan.mesh import Transparency
@@ -56,6 +57,7 @@ from quake2.client.renderer.vulkan.world import (
     Bounces,
     BrushInstance,
     Denoiser,
+    DepthOfField,
     Fsr,
     GodRays,
     LightingSwitches,
@@ -174,10 +176,26 @@ class TracedWorld:
         # surfaces with the LIGHT flag; 2 also the NODRAW ones. Q2RTX registers
         # it with no flags, so it is not saved.
         self.bsp_sky_lights: Cvar = cvar_get("pt_bsp_sky_lights", "0", 0)
+        # Q2RTX's lights of the BSP's LIGHT surfaces (materials.SurfaceLights).
+        # Q2RTX reloads the map's resources when one changes (CVAR_FILES);
+        # here a change takes effect at the next map.
+        self.surface_light_cvars: tuple[Cvar, ...] = (
+            cvar_get("pt_enable_surface_lights", "1", 0),
+            cvar_get("pt_enable_surface_lights_warp", "0", 0),
+            cvar_get("pt_surface_lights_fake_emissive_algo", "1", 0),
+            cvar_get("pt_surface_lights_threshold", "215", 0),
+            cvar_get("pt_bsp_radiance_scale", "0.001", 0),
+        )
         self.model_materials: dict[str, Material] = {}
         # Q2RTX's blue noise, read at the first map (see traced_blue_noise)
         self.blue_noise: np.ndarray | None = None
         self.blue_noise_read = False
+
+    def surface_lights(self) -> SurfaceLights:
+        """The surface-light settings from their cvars, as the map loads."""
+        enable, warp, algorithm, threshold, scale = self.surface_light_cvars
+        return SurfaceLights(int(enable.value), int(warp.value), int(algorithm.value),
+                             int(threshold.value), scale.value)
 
     def traced_blue_noise(self) -> np.ndarray | None:
         """Q2RTX's blue noise from the game's files, read once; None, with
@@ -281,6 +299,7 @@ class TracedWorld:
         mounted_materials: bool,
     ) -> WorldTracer:
         size = trace_size(self.vid.width, self.vid.height, self.trace_scale.value)
+        surface_lights = self.surface_lights()
         if self.media_pack.string:
             try:
                 with ExitStack() as attempt:
@@ -290,7 +309,7 @@ class TracedWorld:
                     # reparents it into the map's resources below, so it closes
                     # with the tracer instead of here.
                     archive = attempt.enter_context(ZipArchive(self.media_pack.string))
-                    overrides = RtxMaterials(archive, map_name)
+                    overrides = RtxMaterials(archive, map_name, surface_lights)
                     sky_clusters = load_sky_clusters(archive.read, map_name)
                     custom_sky = load_sky_obj(archive.read, map_name)
                     cameras = load_cameras(archive.read, map_name)
@@ -316,6 +335,7 @@ class TracedWorld:
                             cameras=cameras,
                             patched_pvs=pvs,
                             blue_noise=self.traced_blue_noise(),
+                            surface_lights=surface_lights,
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -324,7 +344,7 @@ class TracedWorld:
         elif mounted_materials and self.model_materials:
             try:
                 with ExitStack() as attempt:
-                    overrides = RtxMaterials(self._read, map_name)
+                    overrides = RtxMaterials(self._read, map_name, surface_lights)
                     tracer = WorldTracer(
                         device, attempt, self._read, bsp, *size,
                         overrides=overrides, load_skin=self._load_skin,
@@ -336,6 +356,7 @@ class TracedWorld:
                         cameras=load_cameras(self._read, map_name),
                         patched_pvs=self._patched_pvs(bsp, map_name),
                         blue_noise=self.traced_blue_noise(),
+                        surface_lights=surface_lights,
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -347,6 +368,7 @@ class TracedWorld:
             trace_transparent=self.trace_transparent,
             patched_pvs=self._patched_pvs(bsp, map_name),
             blue_noise=self.traced_blue_noise(),
+            surface_lights=surface_lights,
         )
 
     def _patched_pvs(self, bsp: Bsp, map_name: str) -> np.ndarray | None:
@@ -501,6 +523,9 @@ class TracedWorld:
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
         denoiser: Denoiser | None = None,
+        filtered: bool = True,
+        accumulate: float = 0.0,
+        depth_of_field: DepthOfField | None = None,
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
         specular: Specular | None = None,
@@ -516,7 +541,10 @@ class TracedWorld:
         projection: Projection = Projection.RECTILINEAR,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
-        With a denoiser, it sets the filter and the denoise cvar is unused.
+        With a denoiser, it sets the filter and the denoise cvar is unused;
+        without filtered (flt_enable 0) the denoiser's fields go through
+        unfiltered, as Q2RTX's compositing.comp, and with accumulate (the
+        photo mode's temporal_blend_factor) averaged over the frames.
         vkpt's output is the window's size where Q2RTX's TAAU (flt_taa 2)
         or FSR 1.0 (fsr's settings, off if None) upscales the trace; the
         preview's, where rtx_upscale asks.
@@ -533,7 +561,8 @@ class TracedWorld:
             denoise = denoiser is not None
         fsr = fsr or Fsr()
         if self.upscale is None:
-            scaling = choose_scaling((width, height), window, denoise=denoise,
+            # Q2RTX's evaluate_taa_settings: no TAA without the filter
+            scaling = choose_scaling((width, height), window, denoise=denoise and filtered,
                                      taa=int(denoiser.taa) if denoiser is not None else 0,
                                      fsr=fsr)
         else:
@@ -559,6 +588,9 @@ class TracedWorld:
             bloom=bloom,
             tone_curve=tone_curve,
             denoiser=denoiser,
+            filtered=filtered,
+            accumulate=accumulate,
+            depth_of_field=depth_of_field,
             refraction=refraction,
             bounces=bounces,
             specular=specular,

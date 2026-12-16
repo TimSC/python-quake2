@@ -77,6 +77,8 @@ def test_the_scaling_rows_follow_the_screen_blend_and_the_exposure_limits() -> N
 
 
 def test_the_taa_is_the_denoisers_last_pass() -> None:
-    assert world.DENOISE_PASSES[-1].variant == world.TAA_VARIANT
+    # filtered or not (flt_enable), the TAA runs last
+    for passes in (world.FILTERED_PASSES, world.UNFILTERED_PASSES):
+        assert world.DENOISE_PASSES[passes[-1]].variant == world.TAA_VARIANT
     asvgf = (Path(world.__file__).parent / "shaders" / "asvgf.comp").read_text()
     assert f"const int TAA = {world.TAA_VARIANT};" in asvgf

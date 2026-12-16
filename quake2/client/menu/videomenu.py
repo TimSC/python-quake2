@@ -97,7 +97,7 @@ RENDERER_CVAR_DEFAULTS = {
     "gl3_intensity": "1.5", "gl3_overbrightbits": "1.3",
     # vkpt's (native.py's CVARS and traced.py's TracedWorld)
     "rtx_intensity": "1.5", "rtx_scale": "100", "rtx_reflections": "1",
-    "rtx_tone_curve": "1", "rtx_auto_exposure": "0", "rtx_exposure": "0", "bloom_enable": "1",
+    "bloom_enable": "1",
     "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
     "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
     "flt_fixed_albedo": "0", "flt_taa": "2", "flt_fsr_enable": "0", "flt_fsr_sharpness": "0.2",
@@ -173,7 +173,6 @@ class PathTracerMenu:
         self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
-        no_curve = "only without tone mapping"
         self.sliders = [
             _slider("exposure bias", "tm_exposure_bias", -5.0, 0.0, 0.5),
             _slider("contrast", "tm_reinhard", 0.0, 1.0, 0.1),
@@ -198,11 +197,7 @@ class PathTracerMenu:
             _choice("projection", "pt_projection",
                     [("perspective", 0), ("panini", 1), ("stereographic", 2),
                      ("cylindrical", 3), ("equirectangular", 4), ("mercator", 5)]),
-            _toggle("tone mapping", "rtx_tone_curve"),
-            _toggle("auto exposure", "rtx_auto_exposure", no_curve),
         ]
-        self.exposure = _slider("exposure", "rtx_exposure", -8.0, 8.0, 0.5)
-        self.exposure.statusbar = no_curve
         self.intensity = _slider("color intensity", "rtx_intensity", 0.1, 5.0)
         # Q2RTX's, after its FSR toggle
         self.sharpness = _slider("AMD FSR 1.0 sharpness", "flt_fsr_sharpness", 0.0, 2.0, 0.1)
@@ -223,7 +218,7 @@ class PathTracerMenu:
         rows += [choice.item for choice in self.choices[:2]]
         rows += [self.sharpness]
         rows += [choice.item for choice in self.choices[2:]]
-        rows += [self.exposure, self.intensity, self.scale, self.sun.item]
+        rows += [self.intensity, self.scale, self.sun.item]
         ensure_cvars(self.engine.cvars, rows)
         for choice in [*self.choices, self.sun]:
             cvar = self.engine.cvars.get(choice.cvar, RENDERER_CVAR_DEFAULTS[choice.cvar], 0)

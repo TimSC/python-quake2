@@ -70,6 +70,11 @@ def test_add_pack_rejects_what_is_not_a_readable_archive(fs, tmp_path):
     notes = tmp_path / "notes.txt"
     notes.write_bytes(b"hello")
     assert fs.add_pack(str(notes)) is None
+    # an empty or broken pack is not fatal here, as it is in a game directory
+    (tmp_path / "empty.pkz").write_bytes(b"")
+    (tmp_path / "broken.pak").write_bytes(b"PACK")
+    assert fs.add_pack(str(tmp_path / "empty.pkz")) is None
+    assert fs.add_pack(str(tmp_path / "broken.pak")) is None
 
 
 def test_names_are_cleaned_and_matched_without_case(fs):

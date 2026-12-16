@@ -235,14 +235,12 @@ venv/bin/python main.py -datadir /home/tim/dev/quake2data/DataRTX \
     +set vid_renderer vkpt +set rtx_media '""'
 ```
 
-For a lighting comparison, add `+set rtx_sun 1 +set sun_elevation 25
-+set rtx_auto_exposure 1`. The 25-degree elevation and default
+For a lighting comparison, add `+set rtx_sun 1 +set sun_elevation 25`. The 25-degree elevation and default
 `sun_azimuth 345` give the direction of Q2RTX's morning preset.
 `sun_angle` sets the angular diameter in degrees, `sun_brightness`
 and `sun_color_r/g/b` control the linear light, and `sun_bounce` scales
-the sun on the diffuse bounce. `rtx_exposure` offsets either manual or
-automatic exposure in stops. The sun and automatic exposure each
-default to 0 and can be enabled live.
+the sun on the diffuse bounce. The manual sun defaults to 0 and can be
+enabled live.
 
 With the Q2RTX media archive mounted through `DataRTX`, use
 `+set rtx_atmosphere 2 +set sun_elevation 25 +set sun_angle 5`
@@ -257,20 +255,19 @@ standard deviation relative to render height and defaults to 0.037.
 `bloom_intensity` sets the blend strength and defaults to 0.002.
 The underwater settings are `bloom_intensity_water` and
 `bloom_sigma_water`. The headless preview accepts `--bloom` and
-`--bloom-sigma`. With automatic exposure enabled,
-`tm_low_percentile` and `tm_high_percentile` select which part of the
+`--bloom-sigma`. `tm_low_percentile` and `tm_high_percentile` select which part of the
 luminance histogram sets the exposure, defaulting to 70 and 90.
 
-The native Vulkan renderer defaults to Q2RTX's adaptive SDR curve.
-`set rtx_tone_curve 0` selects the fixed curve. The adaptive curve
+The native Vulkan renderer uses Q2RTX's adaptive SDR curve; `tm_enable 0`
+shows the HDR image unmapped, as Q2RTX's does. The adaptive curve
 meters a dense log-luminance histogram and
 solves an exposure and a contrast-preserving slope each frame. Its
 controls are Q2RTX's `tm_*` cvars (`tm_dyn_range_stops`, `tm_noise_stops`,
 `tm_slope_blur_sigma`, `tm_exposure_bias`, `tm_knee_start`,
 `tm_white_point`, `tm_reinhard`, `tm_exposure_speed_up`,
 `tm_exposure_speed_down` and `tm_noise_blend`), with Q2RTX's defaults.
-`rtx_auto_exposure` is bypassed while the curve runs. The headless
-preview takes `--tone-curve` for a matching capture.
+The headless preview takes `--tone-curve` for a matching capture; without
+it the preview keeps its fixed curve.
 
 To run with the Khronos validation layer from a directory that isn't
 installed, the layer's directory must also be on `LD_LIBRARY_PATH`. Its
@@ -2657,9 +2654,78 @@ done
     smooth metal (metal 1, roughness 0.1) is 1.36 times Q2RTX's (the wall
     19.5 against 14.3), and the grill's left highlight is half Q2RTX's
     (5.2 against 11.7). These measurements predate the port's switch to
-    Q2RTX's single-ray lobe selection. The port's emissive
-    radiance is clipped at 32 (`world.py`), which Q2RTX's
-    `compute_emissive` isn't; base1 has no light that bright.
+    Q2RTX's single-ray lobe selection.
+- **Audit items, 2026-12-16.** Closed from the audit below:
+  - *Surface lights.* Q2RTX's `pt_enable_surface_lights` (0 off, 1 the
+    custom materials only, 2 all), `pt_enable_surface_lights_warp`,
+    `pt_surface_lights_fake_emissive_algo` (0 the diffuse texture itself,
+    1 the threshold synthesis, other values none),
+    `pt_surface_lights_threshold` and `pt_bsp_radiance_scale` are
+    registered by `vkpt` (`materials.SurfaceLights`). Q2RTX reloads its
+    resources when one changes; the port applies them at the next map
+    load. **Behaviour change:** a BSP light's radiance is its value times
+    `pt_bsp_radiance_scale` with no clip at 32, as `compute_emissive`
+    (base1 has no light that bright), and a material's own
+    `emissive_threshold` is taken only where its `.mat` sets one.
+  - *Sun below the horizon.* `SunLight` writes the sun's direction even
+    when it has set, so the sky light's sun clip (`env_map`'s
+    `remove_sun`) still knows where it is.
+  - *Static environment.* With `physical_sky 0` the sky box is Q2RTX's
+    `ENVIRONMENT_STATIC`: mixed toward its average by
+    `pt_envmap_desaturate` (0.1), scaled by `pt_envmap_brightness` (0.5)
+    and `pt_env_scale`, and its sky lights weigh by the sky box's average
+    colour, as `prepare_sky_matrix`.
+  - *Tone mapping.* **Behaviour change:** `rtx_tone_curve`,
+    `rtx_exposure` and `rtx_auto_exposure` are retired. The tone curve
+    always runs, Q2RTX's `tm_enable` switches it, and the path tracer
+    menu loses its tone mapping, auto exposure and exposure rows, which
+    Q2RTX's menu doesn't have. An old config's `set` lines for them only
+    make unused cvars.
+  - *Denoiser cvars.* `flt_grad_weapon` (0.25) and `flt_scale_overlay` (1)
+    are in.
+  - *Denoiser off.* **Behaviour change:** `flt_enable 0` no longer
+    switches `vkpt` to the preview's resolve, which gathered a still view's
+    frames into a clean image. As Q2RTX's, the denoiser's passes give way
+    to `compositing.comp` (asvgf.comp's `COMPOSITE`): the fields as traced,
+    the bounce light kept as a colour from cosine samples about the shading
+    normal, no gradient samples, the fields swapped each frame
+    (`pt_swap_checkerboard`, as the depth fill already allowed), the fake
+    specular off, and no TAA or TAAU (Q2RTX's `evaluate_taa_settings`
+    leaves `AA_MODE_OFF`), so the view is traced at the render scale and
+    shown as it is. On base1, with the TAA, the unfiltered view was about
+    12% darker than the filtered one, which Q2RTX's comment on the fake
+    specular expects. A filtered frame after an unfiltered one starts its
+    filter's history afresh, as `temporal_frame_valid`.
+  - *Photo mode.* Paused by the `pause` command (Q2RTX's `cl_paused 2`;
+    the client's `RefImport.paused_by_command`, which leaves out the menus
+    and the console, which pause a single player game too), with
+    `pt_accumulation_rendering` (1, archived), `vkpt` takes Q2RTX's
+    reference mode (`photo_mode.py`): unfiltered and without the TAA, two
+    bounces, at least four reflections (`pt_reflect_refract`, at most 10),
+    `pt_texture_lod_bias` of -log2(sqrt(frames)), and the specular
+    anti-flicker, sun bounce range and NDF trim off. After five frames to
+    settle it averages `pt_accumulation_rendering_framenum` (500, at least
+    128) frames, then keeps a running average at that weight: asvgf.comp's
+    interleave mixes each frame into a float accumulator (Q2RTX's
+    `IMG_HQ_COLOR_INTERLEAVED`) in the filter's free scratch row, each
+    from a new Halton subpixel offset. A change of view, size or sun
+    starts again (`vkpt_reset_accumulation`). With
+    `pt_accumulation_rendering 1` the renderer draws Q2RTX's "Photo mode:
+    accumulating samples... N%" line above the view, fading 50 frames
+    after it is done, with the focal distance and aperture when `pt_dof`
+    is on.
+  - *Depth of field.* Q2RTX's `pt_dof` (1, archived: 1 in the photo
+    mode, 2 without the denoiser, 3 always, never with another
+    `pt_projection`), `pt_aperture` (2), `pt_aperture_type` (0, a disk;
+    3 or more a polygon, rounded), `pt_aperture_angle` (0) and `pt_focus`
+    (200): world.comp's `aperture_ray` starts each camera ray at a point
+    of the aperture, through its pixel's point on the focal plane, as
+    `get_primary_ray` (`DOF_ROW`, after the lighting switches). Gradient
+    samples keep the pinhole. A change of the lens restarts the photo
+    mode's average. Not yet seen in a game run.
+    On base1 the averaged view keeps the sharpest
+    textures' detail; its noise falls as an average of independent frames
+    (a weight of 0.01 left twice the grain of 1/500).
 - **Differences from Q2RTX (audit, 2026-12-12).** Every known way `vkpt`
   still differs from Q2RTX, to be closed one by one: the aim is Q2RTX's
   behaviour wherever it can be had. Each item names Q2RTX's code (paths
@@ -2696,40 +2762,51 @@ done
     - **check** Shadow rays in Q2RTX run the masked any-hit test
       (`pt_logic_masked`, for `texture_mask` materials); the port's are
       opaque. No `.mat` in the pack uses `texture_mask` (below).
-    - **do** `env_map`'s sun clip needs the sun's direction below the
-      horizon too: the port writes no sun rows then, so `sky_without_sun`
-      clips against a zero direction (no effect in practice).
-    - **do** The emissive radiance of a BSP light is `value * 0.001`
-      (`compute_emissive`, `pt_bsp_radiance_scale`); `world.py` clips it
-      at 32 and has no `pt_bsp_radiance_scale` cvar.
-    - **do** The surface-light cvars: `pt_enable_surface_lights`,
+    - **done** `env_map`'s sun clip has the sun's direction below the
+      horizon too.
+    - **done** The emissive radiance of a BSP light is `value * 0.001`
+      (`compute_emissive`, `pt_bsp_radiance_scale`), with no clip.
+    - **done** The surface-light cvars: `pt_enable_surface_lights`,
       `pt_enable_surface_lights_warp`, `pt_surface_lights_threshold`,
       `pt_surface_lights_fake_emissive_algo` (`material.c`,
-      `MAT_SynthesizeEmissive`); the port's synthesized emissive uses
-      the defaults with no cvars.
+      `MAT_SynthesizeEmissive`), applied at the next map load.
   - *Textures.*
     - **done** 16× anisotropy, projected texture gradients behind reflective
       and refractive surfaces, and material bump scales above 1 (see above).
   - *Denoiser and history.*
     - **done** Gradient material replay, fixed denoised fields, and
       pixel-centered history taps (see above).
-    - **do** With the denoiser off Q2RTX sets the fake-specular threshold
-      to 1 and alternates the fields; the port keeps the threshold and
-      accumulates frames, which Q2RTX does only in its reference mode
-      (`pt_accumulation_rendering`, `pt_accumulation_rendering_framenum`,
-      with a texture level-of-detail bias that sharpens as it gathers).
-    - **do** `flt_grad_weapon`, `flt_scale_overlay`,
-      `flt_taa_history_weight`.
+    - **done** With the denoiser off (`flt_enable 0`) Q2RTX composites the
+      traced fields unfiltered (`compositing.comp`), swaps the fields every
+      frame, turns the fake specular off and runs no TAA
+      (`evaluate_taa_settings`); so does the port now, in place of the
+      preview's accumulating resolve.
+    - **done** Q2RTX's photo mode (`pt_accumulation_rendering`,
+      `pt_accumulation_rendering_framenum`): paused by the `pause`
+      command, the frames are averaged unfiltered (see the progress entry).
+    - **do** The photo mode's HUD: Q2RTX fades the HUD with its progress
+      line (`SCR_SetHudAlpha`), and hides it with
+      `pt_accumulation_rendering 2`; the port's client has no HUD alpha.
+    - **done** `flt_grad_weapon` (world.comp scales the weapon's specular
+      gradients as it shades them) and `flt_scale_overlay` (the
+      transparent layer, god rays included, as asvgf.comp composites).
+    - **no** `flt_taa_history_weight`: declared in `global_ubo.h`, read
+      by no shader.
   - *Camera and image.*
-    - **do** Depth of field: `pt_dof`, `pt_aperture`,
+    - **done** Depth of field: `pt_dof`, `pt_aperture`,
       `pt_aperture_angle`, `pt_aperture_type`, `pt_focus`
-      (`primary_rays.rgen`).
-    - **do** The static environment map, when the physical sky is off:
-      `pt_envmap_brightness`, `pt_envmap_desaturate` (`env_map`), and
-      `pt_show_sky`.
-    - **do** `rtx_tone_curve` and Q2RTX's `tm_enable` both switch the
-      tone curve; by the cvar decision below `rtx_tone_curve` should
-      retire. (`rtx_bloom` retired for `bloom_enable` on 2026-12-12.)
+      (`primary_rays.rgen`). Not yet checked in a game run.
+    - **do** The photo mode's menu (`q2rtx.menu`'s photomode page) and
+      `scr_showpause`; the freecam's mouse wheel for the focus and
+      aperture is **no** (`pt_freecam` is not planned).
+    - **done** The static environment map, when the physical sky is off:
+      `pt_envmap_brightness`, `pt_envmap_desaturate` (`env_map`), and its
+      sky lights' power from the sky box's average colour.
+    - **no** `pt_show_sky`: a debug view of the sky polygons, which the
+      port keeps no geometry of.
+    - **done** `rtx_tone_curve` retired for Q2RTX's `tm_enable`, with the
+      fixed curve's `rtx_exposure` and `rtx_auto_exposure`. (`rtx_bloom`
+      retired for `bloom_enable` on 2026-12-12.)
     - **do** `bloom_debug`, `tm_debug` (debug views).
     - **no, for now** HDR output (`vid_hdr`, `tm_hdr_peak_nits`,
       `tm_hdr_saturation_scale`, `ui_hdr_nits`): needs an HDR swapchain
@@ -2841,7 +2918,7 @@ done
       behaviour `vkpt` doesn't have.
     - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`,
       `rtx_media`, `rtx_upscale` (the preview's only), `rtx_reflections`,
-      `rtx_alias_*`, `rtx_tone_curve` as the tone curve's switch, and
+      `rtx_alias_*`, and
       `rtx_denoise` until A-SVGF replaces our filter. When a Q2RTX cvar
       takes over one's job, the `rtx_*` cvar is retired in the same
       change, as a flagged behaviour change.

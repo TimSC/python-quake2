@@ -79,14 +79,15 @@ from quake2.client.renderer.vulkan.light_lists import (
     union_region,
 )
 from quake2.client.renderer.vulkan.materials import (
+    DEFAULT_SURFACE_LIGHTS,
     Material,
     MaterialKind,
     Mirror,
     RtxMaterials,
+    SurfaceLights,
     as_surface_light,
     surface_kind,
     surface_light_textures,
-    synthesize_emissive,
     with_surface_lights,
 )
 from quake2.client.renderer.vulkan.mesh import (
@@ -137,7 +138,8 @@ SCALE_ROW = LUMINANCE_ROW + 1
 STYLE_ROW = SCALE_ROW + 2
 PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
-FILTER_ROWS = 7
+# the last row's x is Q2RTX's temporal_blend_factor (the photo mode's)
+FILTER_ROWS = 9
 # Reflection and refraction: the bounces, the time, the camera's medium and
 # the water density.
 REFRACT_ROW = FILTER_ROW + FILTER_ROWS
@@ -186,7 +188,9 @@ VIEW_ROW = LIGHT_COUNTS_ROW + 1
 # Q2RTX's switches for taking the lighting apart, two rows (see
 # LightingSwitches)
 LIGHTING_ROW = VIEW_ROW + 1
-FRAME_ROWS = LIGHTING_ROW + 2
+# Q2RTX's depth of field (see DepthOfField)
+DOF_ROW = LIGHTING_ROW + 2
+FRAME_ROWS = DOF_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -327,6 +331,20 @@ class PreviewCamera:
 
 
 @dataclass(frozen=True, slots=True)
+class StaticSky:
+    """Q2RTX's static environment, the sky box it shows with the physical
+    sky off (env_map's ENVIRONMENT_STATIC): its linear colour desaturated by
+    pt_envmap_desaturate, then times scale, pt_envmap_brightness times
+    pt_env_scale. The default leaves the sky box as it is."""
+
+    scale: float = 1.0
+    desaturate: float = 0.0
+
+    def write(self, frame: np.ndarray) -> None:
+        frame[VIEW_ROW, 2:] = self.scale, self.desaturate
+
+
+@dataclass(frozen=True, slots=True)
 class SunLight:
     """A distant disk, with linear RGB irradiance and angular diameter in degrees."""
 
@@ -347,16 +365,20 @@ class SunLight:
     def write(self, frame: np.ndarray, axis: Sequence[float] | np.ndarray = (0.0, 0.0, 1.0),
               angle: float = 0.0) -> None:
         """Write the sun's rows; it turns with the sky by angle (radians)
-        about axis, as Q2RTX's sky matrix carries it into the world."""
+        about axis, as Q2RTX's sky matrix carries it into the world. A sun
+        below the horizon, or without light, keeps its direction, which
+        the sky's sun clip still uses (Q2RTX's sun_direction_envmap), but no
+        disc (radius cosine 0) and no colour."""
         direction = self.direction
         radius = math.radians(max(1.0, min(10.0, self.diameter))) * 0.5
         below = direction[2] < -math.sin(radius) and not self.orbit
-        if below or not any(self.color):
-            return
         if angle:
             d, a = np.asarray(direction), np.asarray(axis)
             c, s = math.cos(angle), math.sin(angle)
             direction = tuple(d * c + np.cross(a, d) * s + a * (a @ d) * (1 - c))
+        if below or not any(self.color):
+            frame[SUN_ROW] = (*direction, 0.0)
+            return
         frame[SUN_ROW] = (*direction, math.cos(radius))
         frame[SUN_ROW + 1] = (*self.color, self.bounce)
 
@@ -513,9 +535,10 @@ def _world_data(
     bsp: Bsp,
     meshes: Sequence[WorldMesh],
     overrides: RtxMaterials | None = None,
+    surface_lights: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The meshes' surface records and the texel atlas."""
-    surfaces = _world_surfaces(read, bsp, meshes, overrides)
+    surfaces = _world_surfaces(read, bsp, meshes, overrides, surface_lights)
     return surfaces.triangles, surfaces.texels
 
 
@@ -645,6 +668,7 @@ def _world_surfaces(
     bsp: Bsp,
     meshes: Sequence[WorldMesh],
     overrides: RtxMaterials | None = None,
+    surface_lights: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
 ) -> WorldSurfaces:
     try:
         palette = load_palette(read("pics/colormap.pcx"))
@@ -674,8 +698,8 @@ def _world_surfaces(
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
     traits = np.zeros(len(bsp.texinfo), dtype="<f4")
-    surface_lights = surface_light_textures(
-        bsp, overrides.definitions if overrides is not None else {}
+    light_textures = surface_light_textures(
+        bsp, overrides.definitions if overrides is not None else {}, surface_lights
     )
     for index in texture_chains(bsp, np.unique(material_indices)):
         record = bsp.texinfo[index]
@@ -691,11 +715,11 @@ def _world_surfaces(
             base = replacement
             if base is None and texture is not None and palette is not None:
                 base = palette[texture.pixels]
-            if f"textures/{name}".lower() in surface_lights:
+            if f"textures/{name}".lower() in light_textures:
                 if light is None and base is not None:
                     # Q2RTX's MAT_SynthesizeEmissive for a BSP light with no
                     # emissive map
-                    light = synthesize_emissive(base, material.emissive_threshold)
+                    light = surface_lights.emissive_map(base, material)
                 material = as_surface_light(material)
             size = (texture.width, texture.height) if texture else (1, 1)
             if texture is None and base is not None:
@@ -723,12 +747,13 @@ def _world_surfaces(
             material.roughness_override,
             material.mirror,
         )
-        # Q2RTX's get_emissive_factor (pt_bsp_radiance_scale 0.001); only
-        # an emissive map glows, so a surface without one gives no light.
+        # Q2RTX's compute_emissive: a LIGHT surface's light value times
+        # pt_bsp_radiance_scale, unclipped; only an emissive map glows, so a
+        # surface without one gives no light.
         if not light_desc[1]:
             radiance[index] = 0.0
         elif record["flags"] & SurfaceFlags.LIGHT and material.bsp_radiance:
-            radiance[index] = np.clip(record["value"] / 1000.0, 0.0, 32.0)
+            radiance[index] = float(record["value"]) * surface_lights.bsp_radiance_scale
         else:
             radiance[index] = material.default_radiance
         radiance[index] *= material.emissive_factor
@@ -904,6 +929,26 @@ class Specular:
 
 
 @dataclass(frozen=True, slots=True)
+class DepthOfField:
+    """Q2RTX's depth of field (primary_rays.rgen's get_primary_ray): each
+    camera ray starts at a point of the aperture, pt_aperture across in
+    world units (0 for none), and passes through its pixel's point on the
+    focal plane, pt_focus ahead. The aperture is a disk, or with
+    pt_aperture_type 3 or more a polygon of as many sides, turned by
+    pt_aperture_angle of a side."""
+
+    aperture: float = 0.0
+    focus: float = 200.0
+    aperture_type: float = 0.0
+    aperture_angle: float = 0.0
+
+    def write(self, frame: np.ndarray) -> None:
+        # Q2RTX rounds the polygon's sides
+        frame[DOF_ROW] = (max(0.0, self.aperture), self.focus,
+                          float(math.floor(self.aperture_type + 0.5)), self.aperture_angle)
+
+
+@dataclass(frozen=True, slots=True)
 class LightingSwitches:
     """Q2RTX's switches for taking the lighting apart (global_ubo.h), so
     that each part can be compared with Q2RTX's on its own.
@@ -1008,6 +1053,12 @@ class Denoiser:
     taa: float = 2.0
     taa_anti_sparkle: float = 0.25
     taa_variance: float = 1.0
+    # how much of the view weapon's specular gradient is kept: it moves a
+    # lot, and Q2RTX prefers slow lighting there to noise
+    grad_weapon: float = 0.25
+    # the transparent layer's scale (the particles and god rays) as it is
+    # composited over the filtered lighting, as Q2RTX's composite_color
+    scale_overlay: float = 1.0
 
     def write(self, frame: np.ndarray) -> None:
         values = astuple(self)
@@ -1048,11 +1099,25 @@ DENOISE_PASSES = (
     ),
     DenoisePass(19, False),
     DenoisePass(20, False),
+    DenoisePass(21, False),
 )
 
 
-# The TAA's pass, the denoiser's last: it runs at the output's size with TAAU.
+# The TAA's pass: it runs at the output's size with TAAU.
 TAA_VARIANT = 20
+# Q2RTX's flt_enable 0 composites the traced fields without the filter
+# (compositing.comp), then interleaves them; the TAA pass then only
+# passes on what Q2RTX's photo mode accumulates. The indices
+# in DENOISE_PASSES of each mode's passes, in order:
+UNFILTERED_VARIANTS = (21, 19, TAA_VARIANT)
+FILTERED_PASSES = tuple(
+    index for index, stage in enumerate(DENOISE_PASSES)
+    if stage.variant != UNFILTERED_VARIANTS[0]
+)
+UNFILTERED_PASSES = tuple(
+    next(index for index, stage in enumerate(DENOISE_PASSES) if stage.variant == variant)
+    for variant in UNFILTERED_VARIANTS
+)
 
 
 class Upscaler(Enum):
@@ -1419,6 +1484,7 @@ class WorldTracer:
         cameras: tuple[SecurityCamera, ...] = (),
         patched_pvs: np.ndarray | None = None,
         blue_noise: np.ndarray | None = None,
+        surface_lights: SurfaceLights = DEFAULT_SURFACE_LIGHTS,
     ) -> None:
         """With trace_transparent, the tracer draws Q2RTX's transparent
         surfaces (water, slime, glass and the TRANS33 and TRANS66 walls) by
@@ -1444,6 +1510,7 @@ class WorldTracer:
         self.denoise_passes: list[tuple[tuple[Any, Any, Any], ...]] = []
         self.low_groups = (1, 1, 1)
         self.previous_denoiser: Denoiser | None = None
+        self.previous_filtered = True
         self.previous_jitter = (0.0, 0.0)
         self.previous_frame: bytes | None = None
         self.history_count = 0
@@ -1454,7 +1521,7 @@ class WorldTracer:
         self.frame_resources = ExitStack()
         self.bsp = bsp
         definitions = with_surface_lights(
-            bsp, overrides.definitions if overrides is not None else {}
+            bsp, overrides.definitions if overrides is not None else {}, surface_lights
         )
         mesh = world_mesh(bsp, drop_nodraw=drop_nodraw, materials=definitions)
         if not len(mesh.indices):
@@ -1477,7 +1544,7 @@ class WorldTracer:
             }
         self.traces_transparent = trace_transparent
         all_meshes = [mesh, *meshes.values(), *transparent_meshes.values()]
-        world_surfaces = _world_surfaces(read, bsp, all_meshes, overrides)
+        world_surfaces = _world_surfaces(read, bsp, all_meshes, overrides, surface_lights)
         surfaces, texels = world_surfaces.triangles, world_surfaces.texels
         self.cameras = cameras[:MAX_CAMERAS]
         assign_cameras(surfaces, np.concatenate([part.faces for part in all_meshes]),
@@ -1756,6 +1823,7 @@ class WorldTracer:
         self.sky_speed = 0.0
         self.sky_light_mass = 0.0
         self.sun_clip = 0.0
+        self.static_sky = StaticSky()
         # where each model's surface records are (its material key and
         # offset), which alias_animate.comp writes again only when moved
         self.alias_surface_layout: tuple[tuple[Hashable, int], ...] = ()
@@ -2675,6 +2743,9 @@ class WorldTracer:
         lights: Sequence[DynamicLight] = (),
         *,
         denoise: bool = True,
+        filtered: bool = True,
+        accumulate: float = 0.0,
+        depth_of_field: DepthOfField | None = None,
         reflections: bool = True,
         brushes: Sequence[BrushInstance] = (),
         aliases: Sequence[AliasShadow] = (),
@@ -2705,7 +2776,13 @@ class WorldTracer:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns unless the tracer is
         asynchronous. With denoise, denoiser
-        gives the filter's settings (Q2RTX's defaults if None). refraction
+        gives the filter's settings (Q2RTX's defaults if None), and without
+        filtered (Q2RTX's flt_enable 0) the traced fields are composited
+        unfiltered, swapping each frame (denoiser.taa 0 then, as Q2RTX
+        runs no TAA without its filter); accumulate, Q2RTX's photo mode's
+        temporal_blend_factor, then averages them, this frame weighing it
+        (1 starts again), each from a new subpixel offset. depth_of_field
+        is Q2RTX's (none if None). refraction
         sets how the transparent surfaces are traced (Q2RTX's defaults if
         None), when the tracer traces them. bounces sets the indirect
         lighting, specular the specular sampling, lighting the switches
@@ -2754,9 +2831,10 @@ class WorldTracer:
             frame[MATERIAL_ROW, 2:4] = self.output_size
         temporal, easu, rcas, post_size = self.scaling_passes
         frame[SCALE_ROW] = (*post_size, *self.output_size)
-        if easu or self.upscaler is Upscaler.TAAU:
+        if (easu or self.upscaler is Upscaler.TAAU) and filtered:
             # Q2RTX's: the textures' level of detail follows the output's
-            # pixels, a mip down for each halving of the traced size
+            # pixels, a mip down for each halving of the traced size (with
+            # the denoiser only)
             texture_lod_bias += math.log2(
                 max(0.1, min(1.0, self.height / self.output_size[1])))
         # RCAS's sharpness is in stops below the sharpest (FsrRcasCon)
@@ -2781,7 +2859,12 @@ class WorldTracer:
             tone_curve.write(frame, 0.0)
         (bounces or Bounces()).write(frame)
         (specular or Specular()).write(frame)
+        if denoise and not filtered:
+            # Q2RTX turns its fake specular off without the denoiser, which
+            # it would leave too dark
+            frame[SPECULAR_ROW, 1] = 1.0
         (lighting or LightingSwitches()).write(frame)
+        (depth_of_field or DepthOfField()).write(frame)
         (god_rays or GodRays()).write(frame, self.world_bounds)
         write_cameras(frame, self.cameras if show_cameras else ())
         frame[EFFECTS_ROW, :3] = (
@@ -2800,6 +2883,7 @@ class WorldTracer:
             (self.light_count_start, self.static_offset_start,
              self.light_stats_size if light_stats else 0, region), "<u4").view("<f4")
         frame[VIEW_ROW, :2] = texture_filter, projection
+        self.static_sky.write(frame)
         # triangles[] starts after the frame rows
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"
@@ -2832,10 +2916,17 @@ class WorldTracer:
                 # Q2RTX's: RCAS without EASU forces TAAU, whatever flt_taa says
                 denoiser = replace(denoiser, taa=2.0)
             denoiser.write(frame)
+            if not filtered:
+                # Q2RTX's pt_swap_checkerboard, then flt_enable 0
+                frame[FILTER_ROW + 7, 2:] = self.sample_index & 1, 1.0
+                frame[FILTER_ROW + 8, 0] = max(0.0, min(1.0, accumulate))
+            # The filter's history is only of filtered frames (Q2RTX's
+            # temporal_frame_valid); the TAA's keeps on through a switch.
             denoise_history = (
                 previous is not None and _denoise_history_valid(frame, previous)
                 and (self.previous_denoiser is None
                      or denoiser.temporal() == self.previous_denoiser.temporal())
+                and (self.previous_filtered or not filtered)
             )
         # Gradient samples choose lights by the previous frame's styles, as
         # Q2RTX's prev_lightstyles; without history, by the current ones.
@@ -2874,7 +2965,7 @@ class WorldTracer:
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5, 3] = 0.0
             # A history reset must not repeat the same stochastic rays.
             frame[HISTORY_ROW, 2] = self.sample_index
-            self.field_swap = 0 if denoise else None
+            self.field_swap = (0 if filtered else self.sample_index & 1) if denoise else None
             trace, resolve, meter, *display = self.passes[self.history_buffer]
             # upscale.comp, or EASU and RCAS, then the bloom's and the tone
             # curve's passes (see resize)
@@ -2882,13 +2973,13 @@ class WorldTracer:
             scalers = int(temporal) or 2 * int(fsr)
             postprocess: tuple[ComputePass, ...] = ()
             if denoise:
+                stage_passes = self.denoise_passes[self.history_buffer]
                 postprocess = tuple(
-                    (stage_pass,
-                     self.low_groups if stage.low_resolution
-                     else self.post_groups if stage.variant == TAA_VARIANT else self.groups)
-                    for stage, stage_pass in zip(
-                        DENOISE_PASSES, self.denoise_passes[self.history_buffer], strict=True
-                    )
+                    (stage_passes[index],
+                     self.low_groups if DENOISE_PASSES[index].low_resolution
+                     else self.post_groups if DENOISE_PASSES[index].variant == TAA_VARIANT
+                     else self.groups)
+                    for index in (FILTERED_PASSES if filtered else UNFILTERED_PASSES)
                 )
                 resolve = None
             if self.bloom_groups is not None:
@@ -2919,6 +3010,11 @@ class WorldTracer:
                 # Q2RTX jitters the camera for its TAAU (flt_taa 2, at any
                 # size), a new offset each frame; flt_taa 1's TAA isn't
                 jitter = TAA_JITTER[self.sample_index % len(TAA_JITTER)]
+            elif denoise and not filtered and accumulate > 0.0:
+                # the photo mode's average: each frame from another point
+                # in the pixel, as Q2RTX's random offsets
+                jitter = (_halton(2, self.sample_index + 1) - 0.5,
+                          _halton(3, self.sample_index + 1) - 0.5)
             if jitter is not None:
                 frame[HISTORY_ROW + 1 : HISTORY_ROW + 3, 3] = jitter
                 frame[HISTORY_ROW + 3 : HISTORY_ROW + 5, 3] = self.previous_jitter
@@ -2958,6 +3054,7 @@ class WorldTracer:
             self.builds = None
             self.previous_frame = frame_data
             self.previous_denoiser = denoiser
+            self.previous_filtered = filtered
             self.history_count = self.history_count + 1 if stationary else 1
             self.history_buffer = 1 - self.history_buffer
             self.sample_index = (self.sample_index + 1) % 65536
