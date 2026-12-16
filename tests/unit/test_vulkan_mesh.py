@@ -872,8 +872,8 @@ def test_animated_lights_cover_every_frame_and_take_its_colour() -> None:
     frames = [records(0, 0.5), records(4, 0.25)]
     animation = SimpleNamespace(triangles=np.array([3, 4]), chain=np.array([7, 8]), step=0,
                                 rows=lambda step, materials: frames[step])
-    radiance = np.array([0, 0, 0, 0.5, 0.5])
-    lights = animated_lights(animation, radiance, None, texels, {})  # type: ignore[arg-type]
+    light_materials = np.array([False, False, False, True, True])
+    lights = animated_lights(animation, light_materials, None, texels, {})  # type: ignore[arg-type]
     assert lights is not None
     np.testing.assert_array_equal(lights.triangles, [3, 4])
     # one polygon covers both frames' glow, in the first frame's colour
@@ -1121,3 +1121,108 @@ def test_the_projection_is_the_same_in_both_shaders_and_python() -> None:
     assert {name: int(value) for name, value in constants.items()} == {
         projection.name: projection.value for projection in Projection}
     assert VIEW_ROW == LIGHTING_ROW - 1
+
+
+@pytest.mark.parametrize(("flag", "lit"), [("", False), ("is_light 1\n", True)])
+def test_only_light_materials_make_light_polygons(flag: str, lit: bool) -> None:
+    # Q2RTX's collect_light_polys takes a surface whose material is a light
+    # (MATERIAL_FLAG_LIGHT); one that only has an emissive map glows where
+    # it is seen but lights nothing
+    import io
+
+    from PIL import Image
+
+    from q2data.archives import ZipArchive, write_zip
+    from quake2.client.renderer.vulkan.materials import RtxMaterials
+    from quake2.client.renderer.vulkan.world import _world_surfaces
+
+    def tga(color: tuple[int, int, int, int]) -> bytes:
+        stream = io.BytesIO()
+        Image.new("RGBA", (4, 4), color).save(stream, format="TGA")
+        return stream.getvalue()
+
+    pack = RtxMaterials(ZipArchive(write_zip({
+        f"textures/{TEXTURE}.tga": tga((128, 128, 128, 255)),
+        "glow.tga": tga((255, 255, 255, 255)),
+        "materials/baseq2.mat": (
+            f"textures/{TEXTURE}:\ntexture_emissive glow.tga\n{flag}").encode(),
+    })).read, "base1")
+    bsp = box_room()
+    bsp.texinfo["flags"][:] = 0
+    mesh = world_mesh(bsp)
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces = _world_surfaces(missing, bsp, [mesh], pack)
+    assert (surfaces.materials.radiance > 0).all()
+    assert surfaces.materials.light_texinfos(bsp).tolist() == [lit] * len(bsp.texinfo)
+
+
+def test_an_animation_with_a_light_frame_makes_light_polygons() -> None:
+    from quake2.client.renderer.vulkan.world import SurfaceMaterials
+
+    bsp = box_room()
+    bsp.texinfo["next_texinfo"][:] = -1
+    bsp.texinfo["next_texinfo"][0] = 1
+    bsp.texinfo["next_texinfo"][1] = 0
+    count = len(bsp.texinfo)
+    is_light = np.zeros(count, dtype=bool)
+    is_light[1] = True
+    materials = SurfaceMaterials(np.zeros((count, 4, 4)), np.zeros((count, 2, 4)),
+                                 np.ones(count), np.ones(count, dtype=bool), np.zeros(count),
+                                 is_light)
+    expected = [True, True] + [False] * (count - 2)
+    assert materials.light_texinfos(bsp).tolist() == expected
+
+
+
+def test_an_animated_light_dark_in_its_first_frame_is_still_a_light() -> None:
+    # Q2RTX's collect_light_polys takes a surface that glows in any frame
+    from types import SimpleNamespace
+
+    from quake2.client.renderer.vulkan.world import animated_lights
+
+    texels = np.zeros((4, 4), dtype=np.uint8)
+    texels[:] = (0, 0, 255, 255)
+    texels = texels.view("<u4").reshape(-1)
+
+    def records(offset: int, width: int, radiance: float) -> np.ndarray:
+        rows = np.zeros((1, 8, 4), dtype="<f4")
+        rows[:, 0, 3] = radiance
+        rows[:, 4, :3] = np.array([offset, width, width and 2], dtype="<u4").view("<f4")
+        return rows
+
+    frames = [records(0, 0, 0.0), records(0, 2, 0.5)]
+    animation = SimpleNamespace(triangles=np.array([0]), chain=np.array([1, 2]), step=0,
+                                rows=lambda step, materials: frames[step])
+    lights = animated_lights(animation, np.array([True]), None, texels, {})  # type: ignore[arg-type]
+    assert lights is not None
+    assert not lights.colors[0].any() and lights.colors[1, 0, 2] > 0
+    # not a light material: no light, whatever glows
+    assert animated_lights(animation, np.array([False]), None, texels, {}) is None  # type: ignore[arg-type]
+
+
+def test_brush_model_animated_lights_take_their_frames_colour() -> None:
+    # Q2RTX's animate_light_polys steps its models' lights too
+    from types import SimpleNamespace
+
+    from quake2.client.renderer.vulkan.model_lights import LightPoly
+    from quake2.client.renderer.vulkan.world import AnimatedLights, WorldTracer
+
+    stride = 8
+    animation = SimpleNamespace(step=1)
+    colors = np.array([[[1.0, 0.0, 0.0]], [[0.0, 2.0, 0.0]]], dtype="<f4")
+    lights = AnimatedLights(animation, np.array([12]), [None], colors)  # type: ignore[arg-type]
+    still = LightPoly(np.zeros((3, 3), "<f4"), np.zeros(3, "<f4"), (5.0, 5.0, 5.0),
+                      emitter=11 * stride)
+    stepping = LightPoly(np.zeros((3, 3), "<f4"), np.zeros(3, "<f4"), (1.0, 0.0, 0.0),
+                         emitter=12 * stride)
+    tracer = WorldTracer.__new__(WorldTracer)
+    tracer.surface_stride = stride
+    tracer.brush_lights = {"*1": [still, stepping]}
+    tracer.brush_animated_lights = {"*1": [lights]}
+    polys = tracer._brush_light_polys("*1")
+    assert polys is not None
+    assert [poly.color for poly in polys] == [(5.0, 5.0, 5.0), (0.0, 2.0, 0.0)]
+    assert stepping.color == (1.0, 0.0, 0.0)  # the loaded polygons stay as they were

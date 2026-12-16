@@ -591,6 +591,19 @@ class SurfaceMaterials:
     radiance: np.ndarray
     uses_styles: np.ndarray
     traits: np.ndarray
+    # whether each texinfo's material is a light (Q2RTX's MATERIAL_FLAG_LIGHT:
+    # is_light in its .mat, or a BSP light surface's synthesized material);
+    # None: all are
+    is_light: np.ndarray | None = None
+
+    def light_texinfos(self, bsp: Bsp) -> np.ndarray:
+        """Whether each texinfo makes light polygons: Q2RTX's
+        collect_light_polys takes a surface whose material is a light in any
+        frame of its animation."""
+        if self.is_light is None:
+            return np.ones(len(self.radiance), dtype=bool)
+        return np.array([self.is_light[texture_chain(bsp, index)].any()
+                         for index in range(len(self.radiance))], dtype=bool)
 
     def rows(
         self,
@@ -708,6 +721,7 @@ def _world_surfaces(
     uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
+    is_light = np.zeros(len(bsp.texinfo), dtype=bool)
     traits = np.zeros(len(bsp.texinfo), dtype="<f4")
     light_textures = surface_light_textures(
         bsp, overrides.definitions if overrides is not None else {}, surface_lights
@@ -741,6 +755,7 @@ def _world_surfaces(
         material, base_desc, light_desc, normal_desc, size = loaded[name]
         uv_dimensions[index] = size
         uses_styles[index] = material.light_styles
+        is_light[index] = material.is_light
         flags = int(record["flags"])
         traits[index] = surface_traits(
             flags, surface_kind(material.kind, bool(flags & SurfaceFlags.LIGHT), flags))
@@ -770,7 +785,8 @@ def _world_surfaces(
         radiance[index] *= material.emissive_factor
 
     materials = SurfaceMaterials(
-        layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles, traits
+        layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles, traits,
+        is_light,
     )
     light_styles = np.concatenate([mesh.light_styles for mesh in meshes])
     codes = np.concatenate([
@@ -1410,23 +1426,33 @@ class AnimatedLights:
         self.polygons = np.flatnonzero(mine)
         self.sources = np.searchsorted(self.triangles, emitted[mine])
 
+    def recolor(self, polygons: np.ndarray) -> None:
+        """Give this texture's light polygons its current frame's colour,
+        and their luminance."""
+        colors = self.colors[self.animation.step][self.sources]
+        polygons[self.polygons, :3, 3] = colors
+        polygons[self.polygons, 3, 1] = colors @ np.array([0.2126, 0.7152, 0.0722])
+
 
 def animated_lights(
     animation: AnimatedSurfaces,
-    radiance: np.ndarray,
+    light_materials: np.ndarray,
     materials: SurfaceMaterials,
     texels: np.ndarray,
     regions: dict[int, EmissiveRegion | None],
 ) -> AnimatedLights | None:
     """The textured lights among an animated texture's world triangles, and
-    their colour in each frame. radiance is every world triangle's; a
-    triangle is a light where its first frame is (Q2RTX takes a surface lit
-    in any frame). regions caches emissive_region by atlas offset."""
-    lit = np.flatnonzero(radiance[animation.triangles] > 0)
+    their colour in each frame. light_materials says which world triangles
+    are of a light material (SurfaceMaterials.light_texinfos). As Q2RTX's
+    collect_light_polys, a triangle is a light where any frame of its
+    animation glows, the first or a later one. regions caches
+    emissive_region by atlas offset."""
+    frames = [animation.rows(step, materials) for step in range(len(animation.chain))]
+    radiance = np.array([frame[:, 0, 3] for frame in frames])
+    emissive = np.array([frame[:, 4, 1].view("<u4") != 0 for frame in frames])
+    lit = np.flatnonzero(light_materials[animation.triangles]
+                         & ((radiance > 0) & emissive).any(axis=0))
     if not len(lit):
-        return None
-    frames = [animation.rows(step, materials)[lit] for step in range(len(animation.chain))]
-    if not frames[0][:, 4, 1].view("<u4").any():
         return None
 
     def region_at(row: np.ndarray) -> EmissiveRegion | None:
@@ -1438,11 +1464,10 @@ def animated_lights(
             regions[offset] = emissive_region(pixels.reshape(height, width, 4))
         return regions[offset]
 
-    textured = frames[0][:, 4, 1].view("<u4") != 0
-    triangles = animation.triangles[lit[textured]]
+    triangles = animation.triangles[lit]
     colors = np.zeros((len(frames), len(triangles), 3), dtype="<f4")
     unions = []
-    for index, row in enumerate(np.flatnonzero(textured)):
+    for index, row in enumerate(lit):
         frame_regions = [region_at(frame[row, 4]) for frame in frames]
         unions.append(union_region(frame_regions))
         for step, (frame, region) in enumerate(zip(frames, frame_regions, strict=True)):
@@ -1452,14 +1477,20 @@ def animated_lights(
 
 
 def brush_light_polys(
-    mesh: WorldMesh, records: np.ndarray, texels: np.ndarray, first: int, stride: int
+    mesh: WorldMesh, records: np.ndarray, texels: np.ndarray, first: int, stride: int,
+    light_materials: np.ndarray | None = None,
+    animated: Mapping[int, EmissiveRegion | None] | None = None,
 ) -> list[LightPoly]:
     """A brush model's light polygons in model space, which move with its
     entity (Q2RTX's collect_light_polys for a model, instanced each frame by
     process_bsp_entity). records are the model's surface records, from
     surface first. A light is clipped to its emissive texture's glowing
     region and takes its colour times the surface's radiance, as the
-    world's do (only a surface with an emissive texture has radiance)."""
+    world's do (only a surface with an emissive texture has radiance).
+    animated gives the triangles of an animated light (by their index in
+    the surface buffer) the region of all their frames (animated_lights),
+    and makes them lights though their first frame is dark; their colour
+    is the frame's (WorldTracer._brush_light_polys)."""
     lights: list[LightPoly] = []
     off_centers = cluster_points(mesh.positions, mesh.indices)
     regions: dict[int, EmissiveRegion | None] = {}
@@ -1470,17 +1501,27 @@ def brush_light_polys(
             return None
         return texels[offset:offset + width * height].view(np.uint8).reshape(height, width, 4)
 
-    for index in np.flatnonzero(records[:, 0, 3] > 0):
+    animated = animated or {}
+    lit = records[:, 0, 3] > 0
+    if animated:
+        lit[[index - first for index in animated if 0 <= index - first < len(lit)]] = True
+    if light_materials is not None:
+        # only a light material's surfaces (SurfaceMaterials.light_texinfos)
+        lit &= light_materials
+    for index in np.flatnonzero(lit):
         record = records[index]
         radiance = float(record[0, 3])
         corners = mesh.positions[mesh.indices[index]].astype("<f4")
-        emissive = pixels(record[4])
-        if emissive is None:
-            continue
-        offset = int(record[4, :3].view("<u4")[0])
-        if offset not in regions:
-            regions[offset] = emissive_region(emissive)
-        region = regions[offset]
+        if first + int(index) in animated:
+            region = animated[first + int(index)]
+        else:
+            emissive = pixels(record[4])
+            if emissive is None:
+                continue
+            offset = int(record[4, :3].view("<u4")[0])
+            if offset not in regions:
+                regions[offset] = emissive_region(emissive)
+            region = regions[offset]
         if region is None or not np.any(region.color):
             continue
         pieces = clipped_light_triangles(corners, record[1:3], region)
@@ -1631,9 +1672,16 @@ class WorldTracer:
         ordinary_sky, portals = bounce_sky_geometry(
             bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights, custom=custom_sky
         )
+        # Q2RTX makes light polygons only from light materials (is_light);
+        # the others still glow where they are seen
+        light_triangles = world_surfaces.materials.light_texinfos(bsp)[
+            world_surfaces.material_indices]
+        world_count = len(mesh.indices)
+        light_radiance = np.where(light_triangles[:world_count],
+                                  surfaces[:world_count, 0, 3], 0.0).astype("<f4")
         textured_lights: dict[int, tuple[np.ndarray, EmissiveRegion | None]] = {}
         regions: dict[int, EmissiveRegion | None] = {}
-        for index in np.flatnonzero(surfaces[:len(mesh.indices), 0, 3] > 0):
+        for index in np.flatnonzero(light_radiance > 0):
             surface = surfaces[index]
             offset, texture_width, texture_height = map(int, surface[4, :3].view("<u4"))
             if texture_width:
@@ -1652,7 +1700,7 @@ class WorldTracer:
         self.animated_lights: list[AnimatedLights] = []
         for animation in world_animations:
             lights = animated_lights(
-                animation, surfaces[: len(mesh.indices), 0, 3], world_surfaces.materials,
+                animation, light_triangles[:world_count], world_surfaces.materials,
                 texels, regions,
             )
             if lights is None:
@@ -1660,6 +1708,10 @@ class WorldTracer:
             self.animated_lights.append(lights)
             for triangle, region in zip(lights.triangles, lights.regions, strict=True):
                 textured_lights[int(triangle)] = (surfaces[triangle, 1:3], region)
+            # a light dark in the first frame still makes its polygons; they
+            # take the frame's colour below
+            dark = lights.triangles[light_radiance[lights.triangles] <= 0]
+            light_radiance[dark] = 1.0
         pvs = patched_pvs
         if pvs is None and bsp.visibility.num_clusters:
             pvs = pvs_matrix(bsp, bsp.visibility.num_clusters)
@@ -1670,13 +1722,14 @@ class WorldTracer:
                 join_pvs(pvs, see_through_pairs(bsp, see_through.positions, see_through.indices))
         lists = build_light_lists(
             bsp, mesh.positions, mesh.indices,
-            surfaces[: len(mesh.indices), 0, 3], self.surface_stride, portals=portals,
+            light_radiance, self.surface_stride, portals=portals,
             textured_lights=textured_lights, pvs=pvs,
         )
         self.polygon_count = len(lists.polygons)
         self.static_polygons = lists.polygons
         for lights in self.animated_lights:
             lights.link(lists.polygons, self.surface_stride)
+            lights.recolor(lists.polygons)
         self.num_clusters = lists.num_clusters
         self.pvs = lists.pvs
         # Q2RTX rewrites the whole interaction buffer every frame, merging this
@@ -1771,13 +1824,24 @@ class WorldTracer:
                 (acceleration_address(device, build.handle), offset, mask)
             )
             offset += len(submodel.indices)
-        self.texture_animations = world_animations + texture_animations(
-            bsp, world_surfaces, part_ranges[1:]
-        )
+        brush_animations = texture_animations(bsp, world_surfaces, part_ranges[1:])
+        self.texture_animations = world_animations + brush_animations
+        # The brush models' animated lights, recoloured as their entity's
+        # frame steps (Q2RTX's animate_light_polys over its models).
+        self.brush_animated_lights: dict[str, list[AnimatedLights]] = {}
+        animated_regions: dict[int, EmissiveRegion | None] = {}
+        for animation in brush_animations:
+            lights = animated_lights(
+                animation, light_triangles, world_surfaces.materials, texels, regions)
+            if lights is None:
+                continue
+            self.brush_animated_lights.setdefault(animation.model, []).append(lights)
+            animated_regions.update(zip(lights.triangles.tolist(), lights.regions, strict=True))
         # The brush models' lights, moved with their entities each frame.
         self.brush_lights = {
             name: brush_light_polys(
-                meshes[name], surfaces[start:start + count], texels, start, self.surface_stride
+                meshes[name], surfaces[start:start + count], texels, start, self.surface_stride,
+                light_triangles[start:start + count], animated_regions,
             )
             for name, start, count in part_ranges[1:len(meshes) + 1]
         }
@@ -2327,7 +2391,7 @@ class WorldTracer:
         """
         lights: list[LightPoly] = []
         for brush in brushes:
-            polys = self.brush_lights.get(brush.name)
+            polys = self._brush_light_polys(brush.name)
             if polys:
                 transform = np.asarray(brush.transform, dtype="<f4")
                 lights.extend(instance_model_lights(polys, transform, self.bsp))
@@ -2359,6 +2423,24 @@ class WorldTracer:
             if len(lights) >= MAX_MODEL_LIGHTS:
                 break
         return lights[:MAX_MODEL_LIGHTS]
+
+    def _brush_light_polys(self, name: str) -> list[LightPoly] | None:
+        """A brush model's light polygons, those of its animated textures in
+        their current frame's colour."""
+        polys = self.brush_lights.get(name)
+        animated = self.brush_animated_lights.get(name)
+        if not polys or not animated:
+            return polys
+        colors: dict[int, np.ndarray] = {}
+        for lights in animated:
+            step_colors = lights.colors[lights.animation.step]
+            for triangle, color in zip(lights.triangles.tolist(), step_colors, strict=True):
+                colors[triangle * self.surface_stride] = color
+        return [
+            replace(poly, color=(float(color[0]), float(color[1]), float(color[2])))
+            if (color := colors.get(poly.emitter)) is not None else poly
+            for poly in polys
+        ]
 
     def _update_model_lights(
         self,
@@ -2597,9 +2679,7 @@ class WorldTracer:
         for lights in self.animated_lights:
             if id(lights.animation) not in stepped or not len(lights.polygons):
                 continue
-            colors = lights.colors[lights.animation.step][lights.sources]
-            polygons[lights.polygons, :3, 3] = colors
-            polygons[lights.polygons, 3, 1] = colors @ np.array([0.2126, 0.7152, 0.0722])
+            lights.recolor(polygons)
             changed.append(lights.polygons)
         if not changed:
             return

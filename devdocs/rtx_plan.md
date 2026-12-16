@@ -2789,6 +2789,12 @@ done
     none: glass, chrome, screens and the rest were all plain walls in
     every run since. Views compared since then without the pack (the
     photo mode, the red cast at base1's start) need looking at again.
+    Without the pack (`q2rtx_media.pkz` has been 0 bytes since
+    2026-12-12, and no other copy is on the machine), the mounted
+    materials name `overrides/*_light.tga` emissive maps that don't
+    exist, so no world texture is a light at all, in the port as in
+    Q2RTX: the dark, red base1 of those runs. The light measurements need
+    the pack back.
   - *Debug views.* `bloom_debug` (0; 1, 2 or 3 show the bloom's
     quarter-size image after the downscale, the horizontal blur or the
     vertical blur, stretched over the view and tone mapped, with the bloom
@@ -2831,6 +2837,35 @@ done
     (`shared.particle_rgb`); `vkpt`'s traced particles also take the
     brightness and, in place of `pt_particle_size`, the radius, as
     Q2RTX's `write_particle_geometry`.
+  - *Light polygons from light materials.* **Behaviour change:** the world's
+    and brush models' light polygons came from every surface with an
+    emissive map and some radiance. As Q2RTX's `collect_light_polys` (its
+    `any_light_frame` test), they now come only from a texinfo whose
+    material, in any frame of its animation, is a light (`Material.is_light`:
+    `is_light 1` in a `.mat`, or `as_surface_light`'s synthesized BSP
+    light): `SurfaceMaterials.is_light` and `light_texinfos`. The others
+    still glow where a ray sees them, and light the scene only through the
+    bounces, as in Q2RTX. `baseq2.mat` has some 490 wall materials with an
+    emissive map and no `is_light`, among them the computer screens,
+    arrows and alarms, which were sampled as lights here and are not in
+    Q2RTX: the scenes that were brighter than Q2RTX's are to measure again.
+  - *Animated lights in any frame.* As Q2RTX's `collect_light_polys` and
+    `animate_light_polys`: an animated texture's triangle is a light when
+    any frame glows (`animated_lights` looks at every frame, not the
+    first), and a light dark in its first frame still gets its polygons,
+    coloured by the current frame once the lists are built
+    (`AnimatedLights.recolor`). The brush models' animated lights now
+    step too: `brush_light_polys` takes their union regions, and
+    `_brush_light_polys` gives each its entity's frame's colour as the
+    model lights are instanced. No stock map has either case. The frames'
+    colours are each frame's emissive colour times its own radiance, where
+    Q2RTX multiplies the frame material's `emissive_factor` by the first
+    texinfo's light value: the same unless a chain's texinfos have
+    different light values.
+  - *Verification, 2026-12-16.* 1,342 unit tests pass and Ruff is clean.
+    demo1's timedemo against the previous tree, twice each: GL3 124.0 and
+    124.7 fps against 123.7 and 124.4; `vkpt` 119.7 and 120.1 against 120.1
+    and 119.7.
 - **Differences from Q2RTX (audit, 2026-12-12).** Every known way `vkpt`
   still differs from Q2RTX, to be closed one by one: the aim is Q2RTX's
   behaviour wherever it can be had. Each item names Q2RTX's code (paths
@@ -2941,19 +2976,20 @@ done
       sprites were already in (`refdef_sprites` stands `EXPLOSION_SPRITES`
       upright). The radius is only set by Q2RTX's `cl_show_lights`, now
       in (see "Light markers").
-    - **do** Animated light polygons: a surface lit only in a later frame
-      of its animation, and the brush models' animated lights (no stock
-      map has either).
-    - **check** World light polygons and `is_light`: Q2RTX's
-      `collect_light_polys` makes a light only from a material with
-      `MATERIAL_FLAG_LIGHT` in some frame (`is_light 1` in a `.mat`, or a
-      synthesized BSP light surface). The port's world lights take any
-      surface with an emissive map and radiance, and don't test the flag. A
-      rough count of `baseq2.mat` finds several hundred `textures/` materials
-      that have an emissive map and no `is_light 1` (`+0comp10_1` among
-      them, which was measured to match Q2RTX), so how they become lights
-      in Q2RTX needs settling before the port changes.
-    - **do** `texture_mask` (alpha-tested surfaces).
+    - **done** Animated light polygons: a surface lit only in a later
+      frame of its animation, and the brush models' animated lights (no
+      stock map has either; see "Animated lights in any frame").
+    - **done** World light polygons only from light materials: Q2RTX's
+      `collect_light_polys` makes them only from a material flagged as a
+      light in some frame (`is_light 1` in a `.mat`, or a synthesized BSP
+      light surface's); the port took any surface with an emissive map and
+      radiance (see "Light polygons from light materials").
+    - **do** `texture_mask` (alpha-tested surfaces). Not started: it needs
+      the masked world triangles in a mesh and instance of their own (as
+      the transparent world's), built without the opaque bit, their mask
+      textures in the atlas and a table for them, and the traces to test
+      the candidates (`pt_logic_masked`), with nothing in the pack to show
+      it.
     - **no** `pt_test_shell`: Q2RTX reads it only in `USE_DEBUG` builds
       (`main.c`), so its release builds have no such cvar.
   - *Not planned.* `profiler*`, `pt_debug_*`, `pt_freecam`,
@@ -2988,11 +3024,8 @@ done
       filtering and lava"), CHROME, SCREEN and CAMERA (see above).
     - mine2's lava room is brighter here than in Q2RTX (walls by about a
       quarter, the lava by a tenth); not yet found why.
-    - Animated light polygons: what remains is a surface that is a light
-      only in a later frame of its animation (Q2RTX lights it; the port
-      takes the first frame's), and the brush models' animated lights.
-      No stock map has either: every animated light chain is lit in all
-      its frames, and on the world (see "Animated light polygons" above).
+    - Animated light polygons are complete (see "Animated light
+      polygons" and "Animated lights in any frame" above).
     - base3's glass screens (`+0comp10_1`): Q2RTX's let less of the room
       through than the port's, though both tint by the same base colour;
       the port's show a grey band along their top that Q2RTX's don't. Each
