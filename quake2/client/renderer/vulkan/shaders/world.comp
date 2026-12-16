@@ -35,6 +35,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // tm_min_luminance and tm_max_luminance, in stops (world.py's LUMINANCE_ROW)
     vec4 tone_limits;
     vec4 scaling[2];
+    // bloom_debug and tm_debug (world.py's DEBUG_ROW)
+    vec4 debug_views;
     vec4 light_styles[64];
     // The previous frame's styles: gradient samples choose lights with them.
     vec4 previous_light_styles[64];
@@ -42,9 +44,10 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // Reflection and refraction (world.py's REFRACT_ROW): the bounces, the
     // time, the camera's medium and the water density.
     vec4 refraction;
-    // The water normal map's atlas descriptor; the world's transparent
-    // instance (its surface offset, where its triangles' clusters start,
-    // and whether it exists) and Q2RTX's pt_caustics.
+    // The water normal map's atlas descriptor and whether glass is thick
+    // (Q2RTX's pt_thick_glass); the world's transparent instance (its
+    // surface offset, where its triangles' clusters start, and whether it
+    // exists) and Q2RTX's pt_caustics.
     uvec4 water_normal_map;
     uvec4 transparent_world;
     // Q2RTX's pt_num_bounce_rays (0, 0.5, 1 or 2) and pt_sun_bounce_range;
@@ -530,6 +533,7 @@ const int MEDIUM_NONE = 0;
 const int MEDIUM_WATER = 1;
 const int MEDIUM_SLIME = 2;
 const int MEDIUM_LAVA = 3;
+const int MEDIUM_GLASS = 4;  // inside thick glass, which dims nothing
 
 vec3 extinction(int medium, float distance) {
     vec3 factors = vec3(0.0);
@@ -887,6 +891,9 @@ vec3 vertex_normal(int surface, vec2 barycentrics, vec3 flat_normal) {
 const float CAMERA_PATH = -1.0;
 const float INDIRECT_PATH = -2.0;
 
+// false for the next trace only: thick glass's (pass_transparent)
+bool cull_back_faces = true;
+
 int trace(vec3 origin, vec3 ray, float limit, uint mask, float optical_path, out float distance,
           out vec3 local_point, out vec3 normal, out vec3 geometric, out int cluster) {
     bool primary = optical_path == CAMERA_PATH;
@@ -894,11 +901,13 @@ int trace(vec3 origin, vec3 ray, float limit, uint mask, float optical_path, out
     cluster = -1;
     rayQueryEXT query;
     // The camera's, reflected, refracted and bounce rays pass through back
-    // faces, as Q2RTX's (trace_geometry_ray; its thick glass, not ported,
-    // is the exception); the instances seen from both sides say so in their
-    // flags (alias.py's alias_facing).
-    rayQueryInitializeEXT(query, scene,
-                          gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, mask,
+    // faces, as Q2RTX's (trace_geometry_ray), but for the ray that thick
+    // glass refracts or reflects, which sees them (cull_back_faces, for
+    // one trace); the instances seen from both sides say so in their flags
+    // (alias.py's alias_facing).
+    uint culling = cull_back_faces ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u;
+    cull_back_faces = true;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT | culling, mask,
                           origin, (mask & BOUNCE_SKY_MASK) != 0u ? 0.0 : ray_tmin, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
@@ -2535,6 +2544,75 @@ bool pass_monitor(inout CameraPath path, int surface, int cluster, vec3 local_po
     return true;
 }
 
+// Q2RTX's thick glass (pt_thick_glass, reflect_refract.rgen): the ray
+// refracts into the glass by its normal map and out again where it leaves,
+// tinted by the glass's colour on the way in, and sees the back faces it
+// leaves by. At the first transparent surface the fields split as for thin
+// glass; after it, with the denoiser, the likelier path is followed, and
+// without it one is chosen at random by its Fresnel weight. True if the
+// path goes on.
+bool thick_glass(inout CameraPath path, int surface, vec3 local_point, vec3 normal,
+                 vec3 geometric, uint seed, int bounces_left) {
+    vec3 direction = path.direction;
+    if (dot(direction, geometric) > 0.0) {
+        // the back face, from inside
+        geometric = -geometric;
+        normal = -normal;
+    }
+    float n_dot_v = dot(direction, -normal);
+    vec3 reflected = reflect(direction, normal);
+    float index_of_refraction = 1.52;
+    bool inside = path.medium == MEDIUM_GLASS;
+    if (inside) {
+        // the Fresnel term blends into total internal reflection
+        n_dot_v = 1.0 - (1.0 - n_dot_v) * 4.0;
+    } else {
+        index_of_refraction = 1.0 / index_of_refraction;
+    }
+    vec3 refracted = refract(direction, normal, index_of_refraction);
+    cull_back_faces = false;
+    if (n_dot_v <= 0.0 || dot(refracted, refracted) == 0.0) {
+        path.direction = reflected;  // total internal reflection
+        return true;
+    }
+    float factor = fresnel(0.05, n_dot_v);
+    bool refract_path;
+    float weight;
+    if (!path.split) {
+        path.split = true;
+        path.split_instance = hit_instance;
+        if (path.field == NO_FIELD) {
+            // the preview's resolve: the refraction alone
+            refract_path = true;
+            weight = 1.0 - factor;
+        } else {
+            refract_path = path.field == ODD_FIELD && factor < 1.0;
+            weight = 2.0 * (refract_path ? 1.0 - factor : factor);
+        }
+    } else if (!UNFILTERED) {
+        refract_path = factor < 0.75;
+        weight = refract_path ? 1.0 - factor : factor;
+    } else {
+        uint fresnel_seed = seed ^ (0x85ebca6bu * uint(bounces_left + 1));
+        float chosen = clamp(factor, 0.25, 0.75);
+        refract_path = chosen < sample_random(fresnel_seed);
+        weight = refract_path ? (1.0 - factor) / (1.0 - chosen) : factor / chosen;
+    }
+    path.throughput *= weight;
+    if (!refract_path) {
+        path.direction = reflected;
+        return true;
+    }
+    path.direction = refracted;
+    if (inside) {
+        path.medium = MEDIUM_NONE;
+    } else {
+        path.throughput *= albedo(surface, local_point);
+        path.medium = MEDIUM_GLASS;
+    }
+    return true;
+}
+
 // Follow the path through one transparent surface: true if it goes on,
 // false if the surface is to be shaded as an ordinary one.
 bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 local_point,
@@ -2608,6 +2686,8 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
             factor = fresnel(0.1, n_dot_v);
             refracted_medium = kind == TRANSPARENCY_WATER ? MEDIUM_WATER : MEDIUM_SLIME;
         }
+    } else if (water_normal_map.w != 0u) {
+        return thick_glass(path, surface, local_point, normal, geometric, seed, bounces_left);
     } else {
         // Glass, and water that is not level: Q2RTX takes vertical water
         // for a force field. Thin glass, as Q2RTX's default pt_thick_glass.
@@ -2835,6 +2915,50 @@ vec4 beam_color(int beam, vec2 fade_and_thickness, float hit_t, float limit, flo
     return color;
 }
 
+// The explosion and flash models' instances (alias.py's INSTANCE_EXPLOSION
+// and INSTANCE_FIRE), under EFFECTS_MASK: their custom index is their
+// surface records' offset, as for any model.
+const uint INSTANCE_EXPLOSION = 4u;
+const uint INSTANCE_FIRE = 8u;
+
+// Q2RTX's get_explosion_color: the fire's colour by how head-on the ray
+// meets the fireball.
+vec3 explosion_fire(vec3 normal, vec3 direction) {
+    float d = abs(dot(direction, normal)) * 2.0;
+    const vec3 c0 = vec3(0.5, 0.05, 0.0);
+    const vec3 c1 = vec3(1.0, 0.8, 0.1);
+    const vec3 c2 = vec3(1.0, 0.9, 0.6) * 2.0;
+    return d > 1.0 ? mix(c1, c2, d - 1.0) : mix(c0, c1, d);
+}
+
+// Q2RTX's pt_logic_explosion (path_tracer_explosion.rahit): the skin's top
+// mip, the explosion models' (INSTANCE_FIRE) mixed into the fire colour by
+// the instance's alpha, both faded by it and brought to 500 times the
+// adapted luminance. The record's radiance is the alpha times
+// pt_explosion_brightness for the explosion models and the alpha alone for
+// the flash (explosions.py's explosion_radiance), which is what Q2RTX's
+// colour comes to. Premultiplied; the ray passes through.
+vec4 explosion_color(rayQueryEXT query, uint flags, vec3 direction, float t,
+                     float adapted) {
+    int surface = (rayQueryGetIntersectionInstanceCustomIndexEXT(query, false)
+                   + rayQueryGetIntersectionPrimitiveIndexEXT(query, false)) * SURFACE_VECTORS;
+    vec3 local_point = rayQueryGetIntersectionObjectRayOriginEXT(query, false)
+        + rayQueryGetIntersectionObjectRayDirectionEXT(query, false) * t;
+    uvec3 base = floatBitsToUint(triangles[surface + 3].xyz);
+    vec4 color = texture_lod(base, surface_uv(surface, local_point), 0.0, true);
+    float alpha = instance_alpha(flags);
+    if ((flags & INSTANCE_FIRE) != 0u) {
+        mat3 transform = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, false));
+        vec3 flat_normal = normalize(triangles[surface].xyz);
+        vec3 normal = normalize(transform * vertex_normal(
+            surface, rayQueryGetIntersectionBarycentricsEXT(query, false), flat_normal));
+        color.rgb = mix(color.rgb, explosion_fire(normal, direction), alpha);
+    }
+    color.rgb *= color.a * max(triangles[surface].w, 0.0) * adapted * 500.0;
+    color.a *= alpha;
+    return color;
+}
+
 // Q2RTX's effects rays: the particles, sprites and beams a ray passes
 // through before limit, blended nearest first into one premultiplied colour.
 // Q2RTX's fog volumes along a ray (path_tracer_rgen.h's find_fog_volumes):
@@ -2935,11 +3059,17 @@ vec4 trace_effects(vec3 origin, vec3 direction, float limit) {
             }
             color = beam_color(primitive, fade_and_thickness, t, limit, adapted);
         } else {
-            vec2 bary = rayQueryGetIntersectionBarycentricsEXT(query, false);
-            color = rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) == EFFECT_SPRITE
-                ? sprite_color(primitive, bary, adapted)
-                : particle_color(primitive, bary, adapted);
             t = rayQueryGetIntersectionTEXT(query, false);
+            uint flags = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(
+                query, false);
+            vec2 bary = rayQueryGetIntersectionBarycentricsEXT(query, false);
+            if ((flags & INSTANCE_EXPLOSION) != 0u) {
+                color = explosion_color(query, flags, direction, t, adapted);
+            } else {
+                color = rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) == EFFECT_SPRITE
+                    ? sprite_color(primitive, bary, adapted)
+                    : particle_color(primitive, bary, adapted);
+            }
         }
         if (color.a <= 0.0) {
             continue;

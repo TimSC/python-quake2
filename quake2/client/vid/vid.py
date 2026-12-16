@@ -239,6 +239,7 @@ class Video:
         ri.init_graphics = window.game_window.init_graphics
         ri.desktop_mode = window.game_window.desktop_mode
         ri.paused_by_command = self.paused_by_command
+        ri.set_hud_alpha = self.client.screen.set_hud_alpha
         return ri
 
     def paused_by_command(self) -> bool:
@@ -390,6 +391,13 @@ def draw_char_scaled(x: int, y: int, num: int, scale: float) -> None:
 def draw_tile_clear(x: int, y: int, w: int, h: int, name: str) -> None:
     if video.renderer is not None:
         video.renderer.draw_tile_clear(x, y, w, h, name)
+
+
+def set_alpha_scale(alpha: float) -> None:
+    """The opacity of the 2D drawing that follows, where the renderer has
+    one (Q2RTX's R_SetAlphaScale)."""
+    if video.renderer is not None and video.renderer.set_alpha_scale is not None:
+        video.renderer.set_alpha_scale(alpha)
 
 
 def draw_fill(x: int, y: int, w: int, h: int, color: int) -> None:

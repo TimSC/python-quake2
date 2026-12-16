@@ -348,7 +348,7 @@ def particle_vertices(refdef: RefDef, palette: Sequence[Sequence[int]], up: np.n
     origins = np.array([p.origin for p in particles], dtype=np.float32)
     table = np.asarray(palette, dtype=np.float32)
     colors = np.empty((len(particles), 4), dtype=np.float32)
-    colors[:, :3] = table[[p.color & 0xFF for p in particles], :3] / 255
+    colors[:, :3] = ref_shared.particle_rgb(particles, table) / 255
     colors[:, 3] = [p.alpha for p in particles]
     radius = PARTICLE_SIZE / 480 * 10 * tan_y
     offsets = np.array([-up - right, up - right, up + right, -up - right, up + right,

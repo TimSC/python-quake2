@@ -2,17 +2,14 @@
 
 Q2RTX classes a model by its name (``models.c``'s ``get_model_class``) and takes
 the explosion and flash models out of the usual entity-flag filtering
-(``refresh/vkpt/main.c``): their ``RF_TRANSLUCENT`` and ``RF_NOSHADOW`` flags do
-not keep them out of the traced geometry, and the any-hit shader emits their
-colour instead of shading them. This port has no any-hit shaders, so it emits
-from the same surfaces through the surface table's radiance, which is what the
-world's light surfaces already use.
-
-The difference to note: Q2RTX's explosion any-hit shader lets the ray pass
-through the fireball and mixes ``get_explosion_color()`` into the emission by
-the instance's alpha, so the fireball never occludes and always reads as fire.
-Here the traced fireball is ordinary geometry: it occludes, and it emits the
-colour of its own skin (the same fire palette) scaled by its alpha.
+(``refresh/vkpt/main.c``) into its effects TLAS: their ``RF_TRANSLUCENT`` and
+``RF_NOSHADOW`` flags do not keep them out of the traced geometry, and its
+any-hit shader (``path_tracer_explosion.rahit``) adds their colour to the
+effects rays' payload, which passes through them. Here they are instances
+under the effects rays' mask, and world.comp's ``explosion_color`` is that
+any-hit: the skin mixed into ``get_explosion_color()``'s fire by the alpha
+for the explosion models, the skin alone for the flash, faded by the alpha.
+They cast no shadow and hide nothing.
 """
 
 from quake2.shared.effects import RF_TRANSLUCENT

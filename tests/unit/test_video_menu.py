@@ -7,7 +7,8 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
-from quake2.client.menu import menu, videomenu
+from quake2.client import key_numbers as kb
+from quake2.client.menu import controls, menu, videomenu
 from tests.unit.shared_engine import engine
 from quake2.engine.cvars import CvarRegistry
 from quake2.shared.game_api import CVAR_ARCHIVE
@@ -164,14 +165,15 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
 
     by_name = {item.name: item for item in items}
     assert [item.name for item in items] == [
-        "exposure bias", "contrast", "anti-aliasing", "AMD FSR 1.0", "AMD FSR 1.0 sharpness",
-        "global illumination", "refraction depth", "reflections", "security cameras",
+        "resolution scaling options...", "exposure bias", "contrast", "anti-aliasing", "AMD FSR 1.0", "AMD FSR 1.0 sharpness",
+        "global illumination", "reflection/refraction depth", "reflections",
+        "security cameras",
         "caustics",
         "god rays", "bloom", "denoiser", "textures", "texture filtering",
-        "projection", "color intensity", "render scale", "manual sun"]
+        "thick glass refraction", "projection", "color intensity", "manual sun",
+        "photo mode settings"]
     # every cvar exists, with vkpt's default where it hadn't run
     assert video.registry.string("tm_exposure_bias") == "-1"
-    assert video.registry.string("rtx_scale") == "100"
     gi = by_name["global illumination"]
     assert videomenu.qmenu.selected_name(gi) == "high"
     assert by_name["bloom"].curvalue in (0, 1)
@@ -185,6 +187,44 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
     assert videomenu.qmenu.selected_name(by_name["anti-aliasing"]) == "temporal upscaling"
 
 
+def test_photo_mode_menu_is_q2rtxs_page(video) -> None:
+    # q2rtx.menu's photomode page, less the free camera
+    photo = videomenu.PhotoModeMenu(engine.client)
+    video.registry.set("pt_aperture_type", "5.2")  # the nearest shape is shown
+    rows = photo.rows()
+
+    assert [item.name for _, item in rows] == [
+        "enable photo mode", "activation key", "show pause plaque",
+        "number of frames to accumulate", "depth of field", "camera aperture shape",
+        "aperture rotation"]
+    by_name = {item.name: item for _, item in rows}
+    assert videomenu.qmenu.selected_name(by_name["enable photo mode"]) == "yes"
+    assert videomenu.qmenu.selected_name(by_name["camera aperture shape"]) == "pentagon"
+    assert video.registry.string("pt_accumulation_rendering_framenum") == "500"
+
+    enable = by_name["enable photo mode"]
+    assert videomenu.qmenu.slide_list(enable, 1)
+    assert video.registry.value("pt_accumulation_rendering") == 2
+    assert videomenu.qmenu.slide_list(by_name["camera aperture shape"], -1)
+    assert video.registry.value("pt_aperture_type") == 4
+
+
+def test_resolution_menu_is_q2rtxs_page(video) -> None:
+    # q2rtx.menu's resolution page: the dynamic resolution, and viewsize,
+    # which is vkpt's fixed render scale
+    page = videomenu.ResolutionMenu(engine.client)
+    video.registry.get("viewsize", "100", CVAR_ARCHIVE)
+    rows = page.rows()
+
+    assert [item.name for _, item in rows] == [
+        "dynamic resolution scaling", "target frames per second", "minimum scale",
+        "maximum scale", "fixed resolution scale"]
+    assert video.registry.string("drs_target") == "60"
+    by_name = {item.name: item for _, item in rows}
+    assert videomenu.qmenu.slide_list(by_name["dynamic resolution scaling"], 1)
+    assert video.registry.value("drs_enable") == 1
+
+
 def test_menu_defaults_match_the_renderers() -> None:
     from quake2.client.renderer.gl1 import main as gl1
     from quake2.client.renderer.gl3 import main as gl3
@@ -194,7 +234,25 @@ def test_menu_defaults_match_the_renderers() -> None:
                 for _, name, default, _ in table}
     defaults["gl1_intensity"] = "2"  # gl1's image.py registers it
     # traced.py's, with vkpt's render scale
-    defaults |= {"rtx_scale": "100", "rtx_reflections": "1"}
+    defaults |= {"rtx_reflections": "1"}
     defaults["flt_fixed_albedo"] = f"{native.Denoiser().fixed_albedo:g}"
     for name, default in videomenu.RENDERER_CVAR_DEFAULTS.items():
         assert defaults[name] == default, name
+
+
+def test_photo_mode_menu_binds_its_activation_key(video, monkeypatch) -> None:
+    # Q2RTX's "activation key": a binding of the pause command
+    photo = videomenu.PhotoModeMenu(engine.client)
+    bound = []
+    monkeypatch.setattr(engine.commands, "insert_text", bound.append)
+    monkeypatch.setattr(engine.client.menus, "capture", controls.KeyCapture())
+    framework = photo.menu
+    for gap, item in photo.rows():
+        videomenu.qmenu.add_item(framework, item)
+    framework.cursor = 1  # the activation key
+
+    photo._key(framework, kb.K_ENTER)
+    assert engine.client.menus.capture.waiting
+    photo._key(framework, ord("p"))
+    assert bound == ['bind "p" "pause"\n']
+    assert not engine.client.menus.capture.waiting and framework.statusbar is None

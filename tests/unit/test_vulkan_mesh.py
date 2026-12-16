@@ -668,9 +668,33 @@ def test_refraction_settings_are_clamped_into_their_row() -> None:
 
     frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
     Refraction(bounces=5, water_density=0.25).write(frame, 12.5, Medium.SLIME)
-    np.testing.assert_array_equal(frame[REFRACT_ROW], [2, 12.5, Medium.SLIME, 0.25])
+    np.testing.assert_array_equal(frame[REFRACT_ROW], [5, 12.5, Medium.SLIME, 0.25])
+    # Q2RTX's main.c keeps them to 10
+    Refraction(bounces=12).write(frame, 0.0, Medium.NONE)
+    assert frame[REFRACT_ROW, 0] == 10
     Refraction(bounces=-1).write(frame, 0.0, Medium.NONE)
     np.testing.assert_array_equal(frame[REFRACT_ROW], [0, 0, 0, 0.5])
+
+
+@pytest.mark.parametrize(("thick_glass", "filtered", "enabled"), [
+    (0, False, False), (1, True, False), (1, False, True), (2, True, True),
+])
+def test_thick_glass_is_q2rtxs_pt_thick_glass(thick_glass: int, filtered: bool,
+                                              enabled: bool) -> None:
+    # 1 only without the denoiser (the photo mode's, or flt_enable 0); the
+    # flag is world.comp's water_normal_map.w
+    from quake2.client.renderer.vulkan.world import (
+        FRAME_ROWS,
+        TRANSPARENT_ROW,
+        Medium,
+        Refraction,
+        thick_glass_enabled,
+    )
+
+    assert thick_glass_enabled(thick_glass, filtered) == enabled
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    Refraction(thick_glass=enabled).write(frame, 0.0, Medium.NONE)
+    assert frame[TRANSPARENT_ROW, 3:].view("<u4")[0] == int(enabled)
 
 
 def test_caustics_flag_is_the_second_transparent_rows_w() -> None:

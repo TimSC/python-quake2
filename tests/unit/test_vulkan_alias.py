@@ -426,7 +426,7 @@ def test_a_see_through_or_shelled_pose_carries_its_alpha_and_shell() -> None:
     from quake2.client.renderer.vulkan import alias
 
     pose = SimpleNamespace(weapon=False, primary=True, transparency=0, viewer=False,
-                           alpha=0.3, shell=alias.SHELL_GREEN)
+                           alpha=0.3, shell=alias.SHELL_GREEN, radiance=None)
     flags = alias.pose_flags(pose)
     assert flags & alias.INSTANCE_TRANSLUCENT and (flags >> 8) & 255 == round(0.3 * 255)
     assert flags >> alias.SHELL_SHIFT == alias.SHELL_GREEN
@@ -736,7 +736,7 @@ def test_the_players_model_is_traced_under_its_own_mask(monkeypatch: pytest.Monk
     geometry = SimpleNamespace(address=7)
     pose = SimpleNamespace(weapon=False, primary=False, transparency=0, viewer=True,
                            radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM,
-                           alpha=1.0, shell=0)
+                           alpha=1.0, shell=0, fire=False)
     alias.AliasGeometry.instance(geometry, None, pose, 12)
     alias.AliasGeometry.instance(geometry, None, pose)
     assert [instance.visibility_mask for instance in made] == [alias.VIEWER_MASK] * 2
@@ -766,7 +766,7 @@ def test_an_instance_says_how_its_triangles_face(
     monkeypatch.setattr(alias, "instance_data", lambda device, instance: made.append(instance))
     pose = SimpleNamespace(weapon=False, primary=True, transparency=0, viewer=False,
                            radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM,
-                           alpha=1.0, shell=0)
+                           alpha=1.0, shell=0, fire=False)
     for name, value in changes.items():
         setattr(pose, name, value)
     alias.AliasGeometry.instance(SimpleNamespace(address=7), None, pose, 12)
@@ -834,3 +834,79 @@ def test_the_animation_records_are_laid_out_as_the_shader_reads_them() -> None:
     assert floats[4, 3] == 0.25
     np.testing.assert_array_equal(floats[7:10], pose.placement)
     np.testing.assert_allclose(floats[10:13, :3], alias.normal_matrix(pose.placement))
+
+
+def test_missing_skin_is_traced_in_the_invalid_texture() -> None:
+    # Q2RTX's material for a skin with no picture has texture index 0, the
+    # magenta invalid texture, and keeps the model's material file
+    from contextlib import contextmanager
+
+    from quake2.client.renderer.vulkan.world import WorldTracer, atlas_texels
+
+    class Memory:
+        def __init__(self, size: int) -> None:
+            self.size = size
+            self.data = bytearray(size)
+
+        @contextmanager
+        def mapped(self):
+            yield memoryview(self.data)
+
+    class FakeTracer(WorldTracer):
+        def __init__(self) -> None:
+            self.load_skin = lambda _name, _kind=None: None
+            self.overrides = None
+            self.textures = Memory(1 << 10)
+            self.texture_end = 0
+            self.skin_layouts = {}
+            self.device = SimpleNamespace(finish=lambda: None)
+
+    tracer = FakeTracer()
+    texture = tracer._alias_texture("models/missing/skin.pcx")
+    assert texture is not None and texture.base == (0, 1, 1)
+    magenta = atlas_texels(np.array([[[255, 0, 255, 255]]], dtype=np.uint8))
+    assert bytes(tracer.textures.data[: magenta.nbytes]) == magenta.tobytes()
+
+
+@pytest.mark.parametrize(("skinnum", "expected"), [(0, "models/a.pcx"), (1, "models/b.pcx"),
+                                                   (5, "models/a.pcx")])
+def test_missing_skin_keeps_its_material_name(skinnum: int, expected: str) -> None:
+    from quake2.client.renderer.shared import Model, ModelType
+    from quake2.client.renderer.vulkan.traced import TracedWorld
+
+    header = load_md2("*test", write_md2(cube_model(skins=("models/a.pcx", "models/b.pcx"))),
+                      [None, None], lambda *_: None)
+    model = Model(type=ModelType.ALIAS, extra_data=header)
+    refdef = RefDef(entities=[Entity(model=model, skinnum=skinnum)], num_entities=1)
+    settings = SimpleNamespace(
+        alias_shadows=SimpleNamespace(value=0),
+        cvars=SimpleNamespace(r_drawentities=SimpleNamespace(value=1)),
+        notexture=None,
+    )
+    (pose,) = TracedWorld._alias_shadows(settings, refdef, 2)
+    assert pose.skin == expected and pose.primary
+
+
+@pytest.mark.parametrize(("fire", "bits"), [(True, 4 | 8), (False, 4)])
+def test_explosions_are_seen_by_the_effects_rays_only(fire: bool, bits: int) -> None:
+    # Q2RTX's explosions are in its effects TLAS, under the explosion any-hit
+    from quake2.client.renderer.vulkan import alias
+    from quake2.client.renderer.vulkan.effects import EFFECTS_MASK
+
+    pose = SimpleNamespace(weapon=False, primary=True, transparency=0, viewer=False,
+                           alpha=0.5, shell=0, radiance=2.0, fire=fire)
+    flags = alias.pose_flags(pose)
+    assert flags & (alias.INSTANCE_EXPLOSION | alias.INSTANCE_FIRE) == bits
+    assert (flags >> 8) & 255 == round(0.5 * 255)
+    assert alias.instance_mask(pose, 12) == EFFECTS_MASK
+    assert alias.instance_mask(pose, alias.SHADOW_ONLY_INSTANCE) == 0
+
+
+def test_the_effects_rays_take_the_explosion_any_hit() -> None:
+    from quake2.client.renderer.vulkan import alias
+
+    shader = (Path(alias.__file__).parent / "shaders/world.comp").read_text()
+    assert f"const uint INSTANCE_EXPLOSION = {alias.INSTANCE_EXPLOSION}u;" in shader
+    assert f"const uint INSTANCE_FIRE = {alias.INSTANCE_FIRE}u;" in shader
+    effects = shader[shader.index("vec4 trace_effects("):]
+    assert "explosion_color(query, flags, direction, t, adapted)" in effects

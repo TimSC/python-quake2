@@ -38,6 +38,7 @@ from quake2.client.renderer.vulkan.effects import (
     refdef_sprites,
 )
 from quake2.client.renderer.vulkan.explosions import (
+    EXPLOSION_MODELS,
     entity_alpha,
     explosion_radiance,
     is_explosion_model,
@@ -56,6 +57,7 @@ from quake2.client.renderer.vulkan.world import (
     Bloom,
     Bounces,
     BrushInstance,
+    DebugViews,
     Denoiser,
     DepthOfField,
     Fsr,
@@ -127,6 +129,20 @@ def refdef_camera(refdef: RefDef) -> PreviewCamera:
     )
 
 
+def skin_name(entity: Any, skin: Any, names: list[str], notexture: Any) -> str:
+    """The name a model's traced material is found by. A skin whose picture
+    is missing keeps its name, as Q2RTX's MAT_Find makes a material for it
+    with no base image: the model is traced in Q2RTX's invalid texture
+    (magenta, see WorldTracer._alias_texture) rather than left to the raster
+    drawing."""
+    if skin is not notexture:
+        return str(skin.name)
+    if entity.skin or not names:
+        return ""
+    # get_mesh_material: the entity's skinnum, else the first
+    return names[entity.skinnum] if 0 <= entity.skinnum < len(names) else names[0]
+
+
 class TracedWorld:
     """The renderer's methods: the level's WorldTracer and tracing its view.
 
@@ -139,12 +155,19 @@ class TracedWorld:
     palette: Any
     notexture: Any
 
+    def render_size(self, width: int, height: int) -> tuple[int, int]:
+        """The size a view of width x height is traced at: rtx_scale's
+        percentage of it."""
+        assert self.trace_scale is not None
+        return trace_size(width, height, self.trace_scale.value)
+
     def init_traced_world(
-        self, *, scale_default: str = "50", denoise_cvar: bool = True,
+        self, *, denoise_cvar: bool = True,
         trace_transparent: bool = False, asynchronous: bool = False,
     ) -> None:
         """Register the cvars. vkpt passes denoise_cvar=False: Q2RTX's
-        flt_enable takes rtx_denoise's place there. With trace_transparent
+        flt_enable takes rtx_denoise's place there, and its viewsize and
+        dynamic resolution take rtx_scale's (vkpt's render_size). With trace_transparent
         (vkpt's), the tracer draws the water, glass and TRANS walls, which
         the raster drawing then leaves out. With asynchronous (vkpt's), a
         trace runs on while the next frame is built (WorldTracer.asynchronous)."""
@@ -155,7 +178,9 @@ class TracedWorld:
         self.tracer: WorldTracer | None = None
         self.traced_brushes: set[int] = set()
         cvar_get = self.ri.cvar_get
-        self.trace_scale: Cvar = cvar_get("rtx_scale", scale_default, CVAR_ARCHIVE)
+        self.trace_scale: Cvar | None = (
+            cvar_get("rtx_scale", "50", CVAR_ARCHIVE) if denoise_cvar else None
+        )
         self.denoise: Cvar | None = (
             cvar_get("rtx_denoise", "1", CVAR_ARCHIVE) if denoise_cvar else None
         )
@@ -298,7 +323,7 @@ class TracedWorld:
         map_name: str,
         mounted_materials: bool,
     ) -> WorldTracer:
-        size = trace_size(self.vid.width, self.vid.height, self.trace_scale.value)
+        size = self.render_size(self.vid.width, self.vid.height)
         surface_lights = self.surface_lights()
         if self.media_pack.string:
             try:
@@ -340,8 +365,10 @@ class TracedWorld:
                     resources.enter_context(attempt.pop_all())
                     return tracer
             except (OSError, ValueError, VulkanDeviceError) as error:
-                printing.printf(f"RTX media pack unavailable, using stock materials: {error}\n")
-        elif mounted_materials and self.model_materials:
+                printing.printf(f"RTX media pack unavailable: {error}\n")
+        # without the pack, or when it can't be read, the materials the game
+        # data mounts (Q2RTX's own baseq2/materials), as Q2RTX reads them
+        if mounted_materials and self.model_materials:
             try:
                 with ExitStack() as attempt:
                     overrides = RtxMaterials(self._read, map_name, surface_lights)
@@ -439,27 +466,29 @@ class TracedWorld:
                 continue
             header = model.extra_data
             if isinstance(header, AliasModel):
-                pieces = [(alias_shadow(entity, header),
-                           select_skin(entity, model, self.notexture))]
+                pieces = [(alias_shadow(entity, header), skin_name(
+                    entity, select_skin(entity, model, self.notexture), header.skin_names,
+                    self.notexture))]
                 if explosion:
                     radiance = explosion_radiance(
                         model.name or "", entity_alpha(entity.flags, entity.alpha),
                         self.explosion_brightness.value)
                     for pose, _skin in pieces:
                         pose.radiance = radiance
+                        pose.fire = (model.name or "") in EXPLOSION_MODELS
             elif isinstance(header, MeshModel):
                 skins = [select_part_skin(entity, part.skins, self.notexture)
                          for part in header.parts]
                 kinds = [self.material_kind(skin) for skin in skins]
                 pieces = []
-                for pose, skin, kind in zip(part_shadows(entity, header), skins, kinds,
-                                            strict=True):
+                for pose, skin, kind, part in zip(part_shadows(entity, header), skins, kinds,
+                                                  header.parts, strict=True):
                     if kind is MaterialKind.INVISIBLE:
                         continue
                     if kind is MaterialKind.GLASS:
                         # traced as glass, as Q2RTX's (the health packs')
                         pose.transparency = Transparency.GLASS
-                    pieces.append((pose, skin))
+                    pieces.append((pose, skin_name(entity, skin, part.skin_names, self.notexture)))
             else:
                 continue
             bright = entity.flags & (RF_FULLBRIGHT | RF_MINLIGHT | RF_GLOW)
@@ -467,15 +496,18 @@ class TracedWorld:
             primary = bool(
                 color_mode >= 2
                 and (all_primary or not ir_goggles and (not bright or is_weapon))
-                and all(skin is not self.notexture for _, skin in pieces)
+                and all(name for _, name in pieces)
             )
             if is_weapon and not primary:
                 continue
             alpha = 1.0
-            if entity.flags & RF_TRANSLUCENT and not explosion and all_primary:
+            if explosion:
+                # the any-hit's fade (world.comp's explosion_color)
+                alpha = entity_alpha(entity.flags, entity.alpha)
+            elif entity.flags & RF_TRANSLUCENT and all_primary:
                 alpha = entity.alpha
-            shell = shell_bits(entity.flags, ir_goggles) if all_primary else 0
-            for part, (pose, skin) in enumerate(pieces):
+            shell = shell_bits(entity.flags, ir_goggles) if all_primary and not explosion else 0
+            for part, (pose, name) in enumerate(pieces):
                 pose.alpha = alpha
                 # Q2RTX gives glass no shell
                 pose.shell = 0 if pose.transparency else shell
@@ -483,8 +515,8 @@ class TracedWorld:
                     pose.motion_key = (entity.id, id(model), part)
                 # GL3 uses skin RGB for opaque MD2s even when a PCX
                 # palette contains transparent padding.
-                if color_mode and skin is not self.notexture:
-                    pose.skin = skin.name
+                if color_mode and name:
+                    pose.skin = name
                     pose.entity_id = id(entity)
                     pose.primary = primary
                 if viewer:
@@ -526,6 +558,7 @@ class TracedWorld:
         filtered: bool = True,
         accumulate: float = 0.0,
         depth_of_field: DepthOfField | None = None,
+        debug_views: DebugViews | None = None,
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
         specular: Specular | None = None,
@@ -553,7 +586,7 @@ class TracedWorld:
         switches say (else the raster draws them)."""
         tracer = self.tracer
         assert tracer is not None
-        width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
+        width, height = self.render_size(refdef.width, refdef.height)
         window = (refdef.width, refdef.height)
         if self.denoise is not None:
             denoise = bool(self.denoise.value)
@@ -591,6 +624,7 @@ class TracedWorld:
             filtered=filtered,
             accumulate=accumulate,
             depth_of_field=depth_of_field,
+            debug_views=debug_views,
             refraction=refraction,
             bounces=bounces,
             specular=specular,

@@ -27,6 +27,7 @@ from quake2.client.renderer.vulkan.buffer import (
     allocate_buffer,
 )
 from quake2.client.renderer.vulkan.device import ComputeDevice
+from quake2.client.renderer.vulkan.effects import EFFECTS_MASK
 from quake2.client.renderer.vulkan.materials import Material
 from quake2.client.scene import Entity, RefDef
 from quake2.engine.vertex_normals import VERTEX_NORMALS as NORMAL_TABLE
@@ -128,8 +129,13 @@ class AliasShadow:
     skin: str = ""
     entity_id: int = 0
     primary: bool = False
-    # Explosions override the skin's normal emissive strength with their alpha.
+    # An explosion or flash model (explosions.py): its emission's strength,
+    # in place of the skin's emissive strength. Traced as Q2RTX's explosion
+    # any-hit, seen by the effects rays only.
     radiance: float | None = None
+    # an explosion model's (not the flash's): Q2RTX's MATERIAL_KIND_EXPLOSION,
+    # whose colour mixes into the fire's
+    fire: bool = False
     # How many animation frames the model has. Q2RTX refuses to extract light
     # polygons from multi-frame or skinned models (models.c), so the tracer
     # uses this to decide whether a model can light anything.
@@ -213,6 +219,12 @@ INSTANCE_WEAPON = 1
 # A translucent brush entity's instance (world.comp's INSTANCE_TRANSLUCENT):
 # its alpha, in 255ths, is in the flags' second byte (translucent_flags)
 INSTANCE_TRANSLUCENT = 2
+# An explosion or flash model's instance (world.comp's INSTANCE_EXPLOSION),
+# under EFFECTS_MASK, and an explosion model's fire (INSTANCE_FIRE). Only
+# models have them, never the sky's shadow-only instances, whose flags use
+# the same bits.
+INSTANCE_EXPLOSION = 4
+INSTANCE_FIRE = 8
 
 
 def translucent_flags(alpha: float) -> int:
@@ -250,6 +262,8 @@ def shell_bits(flags: int, ir_goggles: bool) -> int:
 def pose_flags(pose: AliasShadow) -> int:
     """A pose's instance flags: the weapon's, its alpha and its shell."""
     flags = INSTANCE_WEAPON if pose.weapon else 0
+    if pose.radiance is not None:
+        flags |= INSTANCE_EXPLOSION | (INSTANCE_FIRE if pose.fire else 0)
     if pose.alpha < 1.0:
         flags |= translucent_flags(pose.alpha)
     return flags | pose.shell << SHELL_SHIFT
@@ -691,6 +705,10 @@ class AliasGeometry:
 def instance_mask(pose: AliasShadow, surface: int) -> int:
     """Which rays see a pose's instance (surface: its records' offset)."""
     traced = surface != SHADOW_ONLY_INSTANCE
+    if pose.radiance is not None:
+        # Q2RTX's explosions are in its effects TLAS: they cast no shadow
+        # and hide nothing, the effects rays pass through them
+        return EFFECTS_MASK if traced and pose.primary else 0
     if pose.weapon:
         return WEAPON_MASK if traced else 0
     if pose.viewer:

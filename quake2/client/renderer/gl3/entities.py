@@ -213,7 +213,7 @@ class EntityDrawing:
 
         particles = refdef.particles[:count]
         origins = np.array([p.origin for p in particles], dtype=np.float32)
-        colors = np.array([self.palette[p.color & 0xFF] for p in particles], dtype=np.float32)
+        colors = ref_shared.particle_rgb(particles, self.palette).astype(np.float32)
         vertices["pos"] = origins
         vertices["size"] = point_size
         vertices["dist"] = np.linalg.norm(view_origin - origins, axis=1)

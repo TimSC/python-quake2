@@ -230,3 +230,15 @@ def char_tex_coords(chars: Any, num: int) -> tuple[float, float, float, float] |
     width, height = chars.sh - chars.sl, chars.th - chars.tl
     return (chars.sl + fcol * width, chars.tl + frow * height,
             chars.sl + (fcol + size) * width, chars.tl + (frow + size) * height)
+
+
+def particle_rgb(particles: Any, table: Any) -> np.ndarray:
+    """The particles' colours, (n, 3): their palette entries from table (a
+    renderer's palette, as it stores it), and a light marker's own bytes
+    (scene.OWN_COLOR, as Q2RTX's renderers read color -1)."""
+    indices = np.array([p.color for p in particles], dtype=np.intp)
+    colors = np.asarray(table)[indices & 0xFF, :3]
+    own = np.flatnonzero(indices < 0)
+    for i in own.tolist():
+        colors[i] = particles[i].rgb
+    return colors

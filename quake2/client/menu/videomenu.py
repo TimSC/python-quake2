@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
-from quake2.client.menu import qmenu
+from quake2.client import key_numbers as kb
+from quake2.client.menu import controls, menu, qmenu
 from quake2.client.vid import vid
 from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
 
@@ -96,12 +97,15 @@ RENDERER_CVAR_DEFAULTS = {
     "gl1_intensity": "2", "gl1_overbrightbits": "0", "gl1_minlight": "0",
     "gl3_intensity": "1.5", "gl3_overbrightbits": "1.3",
     # vkpt's (native.py's CVARS and traced.py's TracedWorld)
-    "rtx_intensity": "1.5", "rtx_scale": "100", "rtx_reflections": "1",
+    "rtx_intensity": "1.5", "rtx_reflections": "1",
     "bloom_enable": "1",
     "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
     "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
     "flt_fixed_albedo": "0", "flt_taa": "2", "flt_fsr_enable": "0", "flt_fsr_sharpness": "0.2",
-    "pt_caustics": "1", "pt_nearest": "0", "pt_projection": "0",
+    "pt_caustics": "1", "pt_nearest": "0", "pt_projection": "0", "pt_thick_glass": "0",
+    "pt_accumulation_rendering": "1", "pt_accumulation_rendering_framenum": "500",
+    "pt_dof": "1", "pt_aperture_type": "0", "pt_aperture_angle": "0",
+    "drs_enable": "0", "drs_target": "60", "drs_minscale": "50", "drs_maxscale": "100",
 }
 
 
@@ -164,6 +168,134 @@ def ensure_cvars(cvars: "CvarRegistry", items: list[qmenu.MenuItem]) -> None:
             cvars.get(name, RENDERER_CVAR_DEFAULTS[name], 0)
 
 
+def open_page(client: "Client", framework: qmenu.MenuFramework,
+              rows: list[tuple[int, qmenu.MenuItem]], key: qmenu.KeyHook = None) -> None:
+    """Opens one of the path tracer's pages: its items, each the given gap
+    below the one before, centred under the video banner."""
+    framework.clear()
+    framework.x = int(vid.display.width * 0.50)
+    framework.banner = "m_banner_video"
+    y = 30
+    for gap, item in rows:
+        y += gap
+        item.x, item.y = 0, y
+        qmenu.add_item(framework, item)
+    client.menus.widgets.center_menu(framework)
+    framework.x -= 8
+    client.menus.stack.push_with_defaults(framework, key)
+
+
+def show_choices(cvars: "CvarRegistry", choices: list[CvarChoice]) -> None:
+    """Turns each choice's spin control to its cvar's value: the nearest
+    choice, for a value set at the console."""
+    for choice in choices:
+        cvar = cvars.get(choice.cvar, RENDERER_CVAR_DEFAULTS.get(choice.cvar, "0"), 0)
+        assert cvar is not None
+        value = float(cvar.value or 0.0)
+        distances = [abs(choice_value - value) for choice_value in choice.values]
+        choice.item.curvalue = distances.index(min(distances))
+
+
+def set_on_change(cvars: "CvarRegistry", choices: list[CvarChoice]) -> None:
+    """Has each choice set its cvar as it turns."""
+    for choice in choices:
+        def set_cvar(_: object, choice: CvarChoice = choice) -> None:
+            cvars.set_value(choice.cvar, choice.values[choice.item.curvalue])
+        choice.item.callback = set_cvar
+
+
+class PhotoModeMenu:
+    """Q2RTX's photo mode settings (q2rtx.menu's photomode page), less its
+    free camera, which the port doesn't have. Each takes effect as it is
+    changed; the activation key is bound as in the key bindings menu."""
+
+    ACTIVATION_COMMAND = "pause"
+
+    def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
+        self.client = client
+        self.menu = qmenu.MenuFramework()
+        self.enable = _choice("enable photo mode", "pt_accumulation_rendering",
+                              [("no", 0), ("yes", 1), ("yes, hide GUI immediately", 2)])
+        self.pause_plaque = _toggle("show pause plaque", "scr_showpause")
+        self.depth_of_field = _toggle("depth of field", "pt_dof")
+        self.aperture_shape = _choice(
+            "camera aperture shape", "pt_aperture_type",
+            [("circle", 0), ("triangle", 3), ("square", 4), ("pentagon", 5),
+             ("hexagon", 6), ("heptagon", 7), ("octagon", 8)])
+        self.choices = [self.enable, self.pause_plaque, self.depth_of_field,
+                        self.aperture_shape]
+        set_on_change(self.engine.cvars, self.choices)
+        self.frames = _slider("number of frames to accumulate",
+                              "pt_accumulation_rendering_framenum", 100, 8000, 100, whole=True)
+        self.aperture_angle = _slider("aperture rotation", "pt_aperture_angle", 0.0, 1.0, 0.1)
+        # the key bindings menu's binding, for one command, drawn and
+        # bound in this menu
+        self.binding = controls.BindingMenu(
+            client, [(self.ACTIVATION_COMMAND, "activation key")],
+            controls.Filter.KEYBOARD_MOUSE, False, "press a key or button for this action")
+        self.binding.menu = self.menu
+        self.activation = qmenu.Action(type=T.ACTION, name="activation key",
+                                       ownerdraw=self.binding._draw_binding)
+        self.activation.localdata[0] = 0
+
+    def rows(self) -> list[tuple[int, qmenu.MenuItem]]:
+        """The items, each with the gap above it, their controls showing
+        their cvars."""
+        ensure_cvars(self.engine.cvars, [self.frames, self.aperture_angle])
+        show_choices(self.engine.cvars, self.choices)
+        return [
+            (0, self.enable.item), (10, self.activation), (10, self.pause_plaque.item),
+            (20, self.frames),
+            (20, self.depth_of_field.item), (10, self.aperture_shape.item),
+            (10, self.aperture_angle),
+        ]
+
+    def _key(self, framework: qmenu.MenuFramework, key: int) -> str | None:
+        capture = self.client.menus.capture
+        if capture.waiting or (qmenu.item_at_cursor(framework) is self.activation
+                               and menu.menu_key(key) in (kb.K_ENTER, kb.K_DEL,
+                                                          kb.K_BACKSPACE)):
+            sound = self.binding._key(framework, key)
+            if not capture.waiting:
+                qmenu.set_status_bar(self.menu, None)
+            return sound
+        return self.client.menus.stack.default_key(framework, key)
+
+    def open(self) -> None:
+        open_page(self.client, self.menu, self.rows(), self._key)
+
+
+class ResolutionMenu:
+    """Q2RTX's resolution scaling options (q2rtx.menu's resolution page):
+    its dynamic resolution, and the fixed scale, which is viewsize."""
+
+    def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
+        self.client = client
+        self.menu = qmenu.MenuFramework()
+        self.dynamic = _toggle("dynamic resolution scaling", "drs_enable")
+        set_on_change(self.engine.cvars, [self.dynamic])
+        only_dynamic = "only effective in dynamic mode"
+        self.target = _slider("target frames per second", "drs_target", 30, 250, 1, whole=True)
+        self.min_scale = _slider("minimum scale", "drs_minscale", 25, 100, 5, whole=True)
+        self.max_scale = _slider("maximum scale", "drs_maxscale", 50, 150, 5, whole=True)
+        for slider in (self.target, self.min_scale, self.max_scale):
+            slider.statusbar = only_dynamic
+        self.fixed = _slider("fixed resolution scale", "viewsize", 25, 200, 5, whole=True)
+
+    def rows(self) -> list[tuple[int, qmenu.MenuItem]]:
+        """The items, each with the gap above it, their controls showing
+        their cvars."""
+        ensure_cvars(self.engine.cvars, [self.target, self.min_scale, self.max_scale])
+        show_choices(self.engine.cvars, [self.dynamic])
+        return [(0, self.dynamic.item), (20, self.target), (10, self.min_scale),
+                (10, self.max_scale), (20, self.fixed)]
+
+    def open(self) -> None:
+        open_page(self.client, self.menu, self.rows())
+
+
 class PathTracerMenu:
     """The Vulkan path tracer's settings: Q2RTX's video menu entries that the
     port has, and the port's own rtx_* cvars. Each takes effect as it is
@@ -183,7 +315,8 @@ class PathTracerMenu:
             _toggle("AMD FSR 1.0", "flt_fsr_enable"),
             _choice("global illumination", "pt_num_bounce_rays",
                     [("off", 0), ("low", 0.5), ("medium", 1), ("high", 2)]),
-            _choice("refraction depth", "pt_reflect_refract", [("off", 0), ("1", 1), ("2", 2)]),
+            _choice("reflection/refraction depth", "pt_reflect_refract",
+                    [("off", 0), ("1", 1), ("2", 2), ("4", 4), ("8", 8)]),
             _toggle("reflections", "rtx_reflections"),
             _toggle("security cameras", "pt_cameras",
                     "some monitors show security camera views"),
@@ -194,6 +327,10 @@ class PathTracerMenu:
             _choice("textures", "flt_fixed_albedo", [("off", 1), ("on", 0)]),
             _choice("texture filtering", "pt_nearest",
                     [("anisotropic", 0), ("mixed", 1), ("nearest (noisy)", 2)]),
+            _choice("thick glass refraction", "pt_thick_glass",
+                    [("disabled", 0), ("photo mode only", 1), ("enabled", 2)],
+                    "experimental feature - simulates reflection and refraction "
+                    "effects in thick glass"),
             _choice("projection", "pt_projection",
                     [("perspective", 0), ("panini", 1), ("stereographic", 2),
                      ("cylindrical", 3), ("equirectangular", 4), ("mercator", 5)]),
@@ -202,45 +339,33 @@ class PathTracerMenu:
         # Q2RTX's, after its FSR toggle
         self.sharpness = _slider("AMD FSR 1.0 sharpness", "flt_fsr_sharpness", 0.0, 2.0, 0.1)
         self.sharpness.statusbar = "lower is sharper"
-        self.scale = _slider("render scale", "rtx_scale", 25, 100, 25, whole=True)
+        # Q2RTX's, first in its video menu's path tracer part
+        self.resolution = ResolutionMenu(client)
+        self.resolution_settings = qmenu.Action(type=T.ACTION,
+                                                name="resolution scaling options...",
+                                                callback=lambda _: self.resolution.open())
         self.sun = _toggle("manual sun", "rtx_sun", "a directional sun without a sky")
-        for choice in [*self.choices, self.sun]:
-            choice.item.callback = self._setter(choice)
-
-    def _setter(self, choice: CvarChoice) -> qmenu.Hook:
-        def set_cvar(_: object) -> None:
-            self.engine.cvars.set_value(choice.cvar, choice.values[choice.item.curvalue])
-        return set_cvar
+        set_on_change(self.engine.cvars, [*self.choices, self.sun])
+        # Q2RTX's options menu opens it; here the path tracer's own
+        self.photo_mode = PhotoModeMenu(client)
+        self.photo_mode_settings = qmenu.Action(type=T.ACTION, name="photo mode settings",
+                                                callback=lambda _: self.photo_mode.open())
 
     def items(self) -> list[qmenu.MenuItem]:
         """The items in order, their spin controls showing their cvars."""
-        rows: list[qmenu.MenuItem] = [*self.sliders]
+        rows: list[qmenu.MenuItem] = [self.resolution_settings, *self.sliders]
         rows += [choice.item for choice in self.choices[:2]]
         rows += [self.sharpness]
         rows += [choice.item for choice in self.choices[2:]]
-        rows += [self.intensity, self.scale, self.sun.item]
+        rows += [self.intensity, self.sun.item, self.photo_mode_settings]
         ensure_cvars(self.engine.cvars, rows)
-        for choice in [*self.choices, self.sun]:
-            cvar = self.engine.cvars.get(choice.cvar, RENDERER_CVAR_DEFAULTS[choice.cvar], 0)
-            assert cvar is not None
-            value = float(cvar.value or 0.0)
-            # the nearest choice, for a value set at the console
-            distances = [abs(choice_value - value) for choice_value in choice.values]
-            choice.item.curvalue = distances.index(min(distances))
+        show_choices(self.engine.cvars, [*self.choices, self.sun])
         return rows
 
     def open(self) -> None:
-        self.menu.clear()
-        self.menu.x = int(vid.display.width * 0.50)
-        self.menu.banner = "m_banner_video"
-        y = 30
-        for item in self.items():
-            item.x, item.y = 0, y
-            qmenu.add_item(self.menu, item)
-            y += 10
-        self.client.menus.widgets.center_menu(self.menu)
-        self.menu.x -= 8
-        self.client.menus.stack.push_with_defaults(self.menu)
+        items = self.items()
+        open_page(self.client, self.menu, [(0 if index == 0 else 10, item)
+                                           for index, item in enumerate(items)])
 
 
 class VideoMenu:

@@ -9,6 +9,7 @@ from PIL import Image
 from q2data.archives import ZipArchive, write_zip
 from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.vulkan.materials import (
+    DEFAULT_SURFACE_LIGHTS,
     Material,
     MaterialKind,
     Mirror,
@@ -574,3 +575,41 @@ def test_a_bsp_lights_radiance_is_its_value_times_pt_bsp_radiance_scale() -> Non
     scaled, _ = _world_data(missing, bsp, [world_mesh(bsp)], pack,
                             SurfaceLights(bsp_radiance_scale=0.002))
     assert scaled[:, 0, 3].max() == pytest.approx(100.0)
+
+
+def test_an_unreadable_media_pack_falls_back_to_the_mounted_materials(
+        tmp_path, monkeypatch) -> None:
+    # Q2RTX reads its materials from the game's files; a broken rtx_media
+    # pack (an empty file) mustn't leave the world without them
+    from contextlib import ExitStack
+    from types import SimpleNamespace
+
+    from quake2.client.renderer.vulkan import traced
+    from tests.q2data.builders import box_room
+
+    built: list[dict] = []
+    monkeypatch.setattr(traced, "WorldTracer",
+                        lambda *args, **kwargs: built.append(kwargs) or "tracer")
+    empty = tmp_path / "media.pkz"
+    empty.write_bytes(b"")
+    world = traced.TracedWorld.__new__(traced.TracedWorld)
+    world.media_pack = SimpleNamespace(string=str(empty))
+    world.model_materials = {"textures/e1u1/window1": Material()}
+    world.vid = SimpleNamespace(width=64, height=48)
+    world.render_size = lambda width, height: (width, height)
+    world.surface_lights = lambda: DEFAULT_SURFACE_LIGHTS
+    world.traced_blue_noise = lambda: None
+    world.nodraw = world.bsp_sky_lights = SimpleNamespace(value=0)
+    world.trace_transparent = True
+
+    def read(name: str) -> bytes:
+        if name == "materials/baseq2.mat":
+            return b"textures/e1u1/window1:\n\tkind GLASS\n"
+        raise FileNotFoundError(name)
+
+    world._read = read
+    world._load_skin = None
+    with ExitStack() as resources:
+        tracer = world._load_world(None, resources, box_room(), "base1", True)
+    assert tracer == "tracer"
+    assert built[0].get("overrides") is not None

@@ -162,8 +162,7 @@ class EntityDrawing:
         table = np.array(color_table, dtype=np.uint8)  # (r, g, b, a) each
         gamma = np.frombuffer(bytes(self.gamma_table), dtype=np.uint8)
         colors = np.empty((count, 4), dtype=np.uint8)
-        indices = np.array([particles[i].color & 0xFF for i in range(count)], dtype=np.intp)
-        colors[:, :3] = gamma[table[indices, :3]]
+        colors[:, :3] = gamma[ref_shared.particle_rgb(particles[:count], table)]
         colors[:, 3] = np.array([particles[i].alpha * 255 for i in range(count)],
                                 dtype=np.float32).astype(np.uint8)
         return origins, colors

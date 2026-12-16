@@ -160,10 +160,10 @@ env/bin/python -m quake2.client.renderer.vulkan.triangle
 env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer rtx +map base1
 ```
 
-`rtx_scale` controls the traced resolution as a percentage of the view.
-It accepts 25–100. Native Vulkan defaults to 100 and the GL preview
-defaults to 50. Use `set rtx_scale 100` for native
-resolution. `rtx_denoise` defaults to 1. Set it to 0 to disable spatial
+In the GL preview, `rtx_scale` controls the traced resolution as a
+percentage of the view. It accepts 25–100 and defaults to 50. Use
+`set rtx_scale 100` for native resolution. `vkpt` takes Q2RTX's
+`viewsize` (25–200) and dynamic resolution (`drs_*`) instead. `rtx_denoise` defaults to 1. Set it to 0 to disable spatial
 filtering and reprojection during motion. Both take effect in the next
 rendered frame. To try animated MD2 shadows, set `rtx_alias_shadows 1`.
 The default is 0 because the extra scene updates have a measurable cost.
@@ -211,8 +211,8 @@ off. It also draws the 2D UI (pics, text, the console, menus, the HUD and
 cinematics) in Vulkan, and takes screenshots. `rtx_intensity` (default
 1.5) is gl3_intensity's and gl3_intensity_2D's counterpart for everything
 it draws, gamma corrected by `vid_gamma` as GL3 does. The video menu
-offers it as **[Vulkan Path Tracer]**, with `rtx_intensity` and
-`rtx_scale` sliders. As Q2RTX's renderer does, it loads a model's `.md3`
+offers it as **[Vulkan Path Tracer]**, with an `rtx_intensity` slider
+and Q2RTX's resolution scaling page. As Q2RTX's renderer does, it loads a model's `.md3`
 in place of its `.md2` where the game data has one (Q2RTX's media pack
 has the HD weapons and items). It presents to a Win32 window on Windows
 and an X11 window on Linux. Pyglet uses XWayland in Wayland sessions.
@@ -1135,11 +1135,11 @@ done
     the alpha alone for the flash, as Q2RTX's any-hit shader multiplies.
     A fireball's alpha fades frame by frame, so its surface records are
     rebuilt when the radiance changes, as for a change of skin.
-    Two differences from Q2RTX, both because its any-hit shaders have no
-    equivalent here: the traced fireball occludes, where a Q2RTX ray passes
-    through it; and it emits its skin's colour, where Q2RTX mixes
+    Two differences from Q2RTX, both because its any-hit shaders had no
+    equivalent here: the traced fireball occluded, where a Q2RTX ray passes
+    through it; and it emitted its skin's colour, where Q2RTX mixes
     `get_explosion_color()`'s fire gradient into the emission by the
-    alpha. The fireball's dlight, which `temp_entities` raises, already
+    alpha. (Both since closed: see "Explosions in the effects rays".) The fireball's dlight, which `temp_entities` raises, already
     reached the scene and is unchanged.
   - *Verification.* 1,172 tests pass: `is_explosion_model` on the model
     names the map data holds, the radiance for each model and alpha, the
@@ -2726,6 +2726,111 @@ done
     On base1 the averaged view keeps the sharpest
     textures' detail; its noise falls as an average of independent frames
     (a weight of 0.01 left twice the grain of 1/500).
+  - *The photo mode's HUD and menu.* As Q2RTX's, the renderer sets the
+    HUD's opacity while it draws the view (`RefImport.set_hud_alpha`,
+    `SCR_SetHudAlpha`): with `pt_accumulation_rendering` 1 it fades with
+    the progress line, over 50 frames once the frames are averaged; with 2
+    it is 0 at once. The client draws its HUD, from the crosshair to the
+    pause plaque, at that opacity through the renderer's optional
+    `set_alpha_scale` (`R_SetAlphaScale`, vkpt's only), and the console
+    and menus opaque. The path tracer settings open Q2RTX's "photo mode
+    settings" page (Q2RTX's options menu has it; here it stays with the
+    renderer it belongs to): enable photo mode (no, yes, "yes, hide GUI
+    immediately"), the activation key (a binding of `pause`, set as in the
+    key bindings menu), show pause plaque (`scr_showpause`), the frames to
+    accumulate (100 to 8000), depth of field, the aperture's shape and its
+    rotation. Without its free camera. Seen in a game run: the HUD shows
+    while the frames gather and fades after. The view weapon dissolves
+    with `pt_dof` on, as it must in Q2RTX: its aperture offsets every
+    camera ray, and the weapon, shrunk to a quarter (`cl_gunscale`), is a
+    few units from the eye, out of focus by far.
+  - *Render scale and dynamic resolution.* **Behaviour change:** under
+    `vkpt`, `viewsize` is Q2RTX's render scale (25 to 200 percent of the
+    window, clamped as Q2RTX's, printing "Resolution scale: N%") and the
+    view fills the screen; `vkpt` no longer registers `rtx_scale`, whose
+    job it was (an archived value stays in the config, unused). Under the
+    other renderers `viewsize` shrinks the view as Yamagi's. `sizeup` and
+    `sizedown` take Q2RTX's steps under `vkpt` (5 below 100, 10 above).
+    Above 100 the trace is larger than the window and drawn down to it.
+    The dynamic resolution (`resolution.py`, Q2RTX's `drs_process`):
+    `drs_enable` (0, archived), `drs_target` (60 frames a second, 30 to
+    240, archived), `drs_minscale` (50, 25 to 100), `drs_maxscale` (100,
+    50 to 200), `drs_gain` (20), `drs_adjust_up` (0.92),
+    `drs_adjust_down` (0.98) and `drs_last_scale` (archived, the scale at
+    the renderer's shutdown, to start near it). Every five frames that
+    drew the world it averages the middle three GPU times (the trace's
+    work, timed with a pair of Vulkan timestamps, in place of Q2RTX's
+    profiler frame time) and raises the scale by 1 to 10 under 92% of the
+    target, or lowers it by 10 over 98% (Q2RTX's `Q_clipf(f, -1, -10)`
+    has its bounds swapped; its SSE build, Linux's, always gives -10).
+    The photo mode renders at `viewsize` but at least 100, or at DRS's
+    largest scale. The path tracer settings open Q2RTX's "resolution
+    scaling options" page. Seen in a game run: at a 240 fps target the
+    scale saws between 84 and 96 at 3.4 to 4.4 ms, and at 30 climbs to 100.
+  - *Thick glass.* Q2RTX's `pt_thick_glass` (0; 1 without the denoiser,
+    the photo mode's or `flt_enable 0`'s; 2 always; `reflect_refract.rgen`):
+    world.comp's `thick_glass` refracts into the glass by its normal map
+    (index 1.52), tinted by its colour on the way in, and out where the ray
+    leaves through a back face, which that one trace doesn't cull
+    (`cull_back_faces`); inside (`MEDIUM_GLASS`, which dims nothing) the
+    Fresnel term blends into total internal reflection. The first
+    transparent surface splits the fields as thin glass does; later ones,
+    with the denoiser, follow the likelier path (refraction below a Fresnel
+    weight of 0.75), and without it choose at random, weighted. Through
+    base1's 8-unit windows at 45° the room behind moves about 10 pixels.
+    The menu has Q2RTX's "thick glass refraction" row, and its
+    "reflection/refraction depth" choices (off, 1, 2, 4, 8): the bounces
+    now go to 10, as Q2RTX's main.c keeps them, where the port kept them
+    to 2 (the photo mode's 4 were cut to 2).
+  - *Materials without the media pack.* **Fixed:** when `rtx_media` names
+    a pack that can't be read (the 0-byte `q2rtx_media.pkz` of
+    2026-12-12), the world now takes the materials the game data mounts
+    (DataRTX's `materials/baseq2.mat`, as Q2RTX reads them) instead of
+    none: glass, chrome, screens and the rest were all plain walls in
+    every run since. Views compared since then without the pack (the
+    photo mode, the red cast at base1's start) need looking at again.
+  - *Debug views.* `bloom_debug` (0; 1, 2 or 3 show the bloom's
+    quarter-size image after the downscale, the horizontal blur or the
+    vertical blur, stretched over the view and tone mapped, with the bloom
+    not blended in; only while the bloom runs) and `tm_debug` (0; 1 the
+    histogram, its bins against the tallest, 2 the curve as
+    0.5·curve/`tm_dyn_range_stops` + 1, a 256×100 bar chart at the bottom
+    left, scaled with the TAA output's height over the window's). Both are
+    read from `DEBUG_ROW`, a row after the scaling rows. With `tm_debug`
+    the renderer also draws Q2RTX's "Adapted luminance: L (ev: E)" line
+    over the HUD, from a host-visible word the tone pass writes the
+    adapted EV to (binding 17, read a frame or two late, as Q2RTX's
+    feedback).
+  - *Models with a missing skin.* **Behaviour change:** a model whose
+    skin picture can't be loaded was drawn by the raster pass in the
+    renderers' checkerboard `notexture`; now, as Q2RTX's `MAT_Find` keeps a
+    material for the skin's name with no base image (texture index 0, its
+    1×1 magenta invalid texture), it is traced in magenta under that
+    material (`traced.skin_name`, `world.INVALID_TEXTURE`). The name is the
+    entity's `skinnum`'s, else the first (`get_mesh_material`); an MD3
+    part's likewise.
+  - *Explosions in the effects rays.* **Behaviour change:** the explosion
+    and flash models were opaque traced surfaces that emitted their skin's
+    colour, hid what was behind them and cast shadows. Now, as Q2RTX's
+    effects TLAS and `path_tracer_explosion.rahit`, their instances are
+    under `EFFECTS_MASK` (flags `INSTANCE_EXPLOSION`, and `INSTANCE_FIRE`
+    for the explosion models) and `trace_effects` blends them with the
+    particles: the skin's top mip, mixed into `get_explosion_color()`'s
+    fire gradient by the entity's alpha for the explosion models, times
+    the alpha (and `pt_explosion_brightness` for those), faded by the
+    alpha, at 500 times the adapted luminance. The ray passes through; they
+    cast no shadow. The alpha travels in the instance flags (in 255ths), the
+    alpha times the brightness in the surface record as before. Seen in a
+    game run: base1's rocket blast is a see-through fireball.
+  - *Light markers.* Q2RTX's client cvar `cl_show_lights` (0): each
+    dynamic light also adds a particle (`Scene.add_light_markers`, after
+    the test lights and before `cl_add_particles` can drop them) with
+    Q2RTX's colour -1 (`scene.OWN_COLOR`): its own bytes, each channel over
+    the brightest, a brightness of the brightest channel and the light's
+    sphere radius. Every renderer reads the bytes
+    (`shared.particle_rgb`); `vkpt`'s traced particles also take the
+    brightness and, in place of `pt_particle_size`, the radius, as
+    Q2RTX's `write_particle_geometry`.
 - **Differences from Q2RTX (audit, 2026-12-12).** Every known way `vkpt`
   still differs from Q2RTX, to be closed one by one: the aim is Q2RTX's
   behaviour wherever it can be had. Each item names Q2RTX's code (paths
@@ -2784,9 +2889,9 @@ done
     - **done** Q2RTX's photo mode (`pt_accumulation_rendering`,
       `pt_accumulation_rendering_framenum`): paused by the `pause`
       command, the frames are averaged unfiltered (see the progress entry).
-    - **do** The photo mode's HUD: Q2RTX fades the HUD with its progress
-      line (`SCR_SetHudAlpha`), and hides it with
-      `pt_accumulation_rendering 2`; the port's client has no HUD alpha.
+    - **done** The photo mode's HUD: faded with the progress line, and
+      hidden with `pt_accumulation_rendering 2` (`SCR_SetHudAlpha`,
+      `R_SetAlphaScale`). Seen in a game run.
     - **done** `flt_grad_weapon` (world.comp scales the weapon's specular
       gradients as it shades them) and `flt_scale_overlay` (the
       transparent layer, god rays included, as asvgf.comp composites).
@@ -2796,9 +2901,12 @@ done
     - **done** Depth of field: `pt_dof`, `pt_aperture`,
       `pt_aperture_angle`, `pt_aperture_type`, `pt_focus`
       (`primary_rays.rgen`). Not yet checked in a game run.
-    - **do** The photo mode's menu (`q2rtx.menu`'s photomode page) and
-      `scr_showpause`; the freecam's mouse wheel for the focus and
-      aperture is **no** (`pt_freecam` is not planned).
+    - **done** The photo mode's menu (`q2rtx.menu`'s photomode page),
+      opened from the path tracer settings. `scr_showpause` keeps
+      Yamagi's meaning: Q2RTX's 2 moves the plaque into its demo bar,
+      which Yamagi doesn't have. The freecam's mouse wheel for the focus
+      and aperture is **no** (`pt_freecam` is not planned), and so is
+      the line about it under the lens settings.
     - **done** The static environment map, when the physical sky is off:
       `pt_envmap_brightness`, `pt_envmap_desaturate` (`env_map`), and its
       sky lights' power from the sky box's average colour.
@@ -2807,26 +2915,47 @@ done
     - **done** `rtx_tone_curve` retired for Q2RTX's `tm_enable`, with the
       fixed curve's `rtx_exposure` and `rtx_auto_exposure`. (`rtx_bloom`
       retired for `bloom_enable` on 2026-12-12.)
-    - **do** `bloom_debug`, `tm_debug` (debug views).
+    - **done** `bloom_debug` (the bloom's quarter-size image after the
+      downscale, the horizontal or the vertical blur, stretched over the
+      view, `bloom.c`) and `tm_debug` (the histogram or the curve as a bar
+      chart, `tone_mapping_apply.comp`'s `show_bar_chart`, and the adapted
+      luminance's line, `vkpt_tone_mapping_draw_debug`). Seen in a game run.
     - **no, for now** HDR output (`vid_hdr`, `tm_hdr_peak_nits`,
       `tm_hdr_saturation_scale`, `ui_hdr_nits`): needs an HDR swapchain
       through the window layer.
-    - **do** Dynamic resolution (`drs_*`) and the `viewsize` render
-      scale. The port has `rtx_scale`; Quake II's `viewsize` shrinks the
-      view, so taking Q2RTX's meaning changes a Yamagi cvar.
+    - **done** Dynamic resolution (`drs_*`) and the `viewsize` render
+      scale, retiring `vkpt`'s `rtx_scale` (a flagged behaviour change,
+      see the progress entry). Seen in a game run.
   - *Geometry and materials.*
-    - **do** Thick glass (`pt_thick_glass`).
-    - **do** A model with a missing skin: Q2RTX traces it with a
-      checkered default; the port rasterizes it.
-    - **do** Explosions and flashes: Q2RTX's own any-hit
-      (`path_tracer_explosion.rahit`); the port's are lit by nothing.
-    - **do** Per-particle radius and vertical sprites
-      (`sprite_vertical`, only Q2RTX's explosion sprites use it).
+    - **done** Thick glass (`pt_thick_glass`), and Q2RTX's up to 10
+      reflection and refraction bounces (`pt_reflect_refract`, the port
+      kept them to 2). Seen in a game run.
+    - **done** A model with a missing skin: Q2RTX traces it in its
+      invalid texture, a magenta texel (texture index 0, not a
+      checkerboard), with the skin's material; the port rasterized it.
+      Now traced the same way (`skin_name`, `INVALID_TEXTURE`).
+    - **done** Explosions and flashes: Q2RTX's own any-hit
+      (`path_tracer_explosion.rahit`), in the effects rays. Seen in a
+      game run.
+    - **done** Per-particle radius and vertical sprites. The vertical
+      sprites were already in (`refdef_sprites` stands `EXPLOSION_SPRITES`
+      upright). The radius is only set by Q2RTX's `cl_show_lights`, now
+      in (see "Light markers").
     - **do** Animated light polygons: a surface lit only in a later frame
       of its animation, and the brush models' animated lights (no stock
       map has either).
+    - **check** World light polygons and `is_light`: Q2RTX's
+      `collect_light_polys` makes a light only from a material with
+      `MATERIAL_FLAG_LIGHT` in some frame (`is_light 1` in a `.mat`, or a
+      synthesized BSP light surface). The port's world lights take any
+      surface with an emissive map and radiance, and don't test the flag. A
+      rough count of `baseq2.mat` finds several hundred `textures/` materials
+      that have an emissive map and no `is_light 1` (`+0comp10_1` among
+      them, which was measured to match Q2RTX), so how they become lights
+      in Q2RTX needs settling before the port changes.
     - **do** `texture_mask` (alpha-tested surfaces).
-    - **do** `pt_test_shell` (a cheat that puts a shell on every model).
+    - **no** `pt_test_shell`: Q2RTX reads it only in `USE_DEBUG` builds
+      (`main.c`), so its release builds have no such cvar.
   - *Not planned.* `profiler*`, `pt_debug_*`, `pt_freecam`,
     `pt_primbuf`, `dump_image`, `sli` (multi-GPU), `ray_tracing_api`,
     `vk_validation`, `min_driver_version_*`, `sun_gamepad`, and the
@@ -2880,15 +3009,13 @@ done
       entities are in (see "Translucent brush entities and
       projections") and so are the translucent and shelled models (see
       "Traced translucent models, shells and IR goggles"). A model with
-      a missing skin is still rasterized (Q2RTX traces it with its
-      checkered default); the IR goggles' tint needs the tone curve;
-    - the particles, sprites and beams are in (see above), less
-      Q2RTX's per-particle radius, which its client never sets, and its
-      vertical sprites (`sprite_vertical`), which only its explosion
-      sprites use;
-    - the explosion and flash models are traced (see above); Q2RTX
-      traces them with its own `path_tracer_explosion.rahit`, and they
-      are lit by no geometry here.
+      a missing skin is traced in Q2RTX's magenta invalid texture; the
+      IR goggles' tint needs the tone curve;
+    - the particles, sprites and beams are in (see above), with Q2RTX's
+      vertical explosion sprites and `cl_show_lights`' per-particle radius;
+    - the explosion and flash models are traced through the effects
+      rays, as Q2RTX's `path_tracer_explosion.rahit` (see "Explosions in
+      the effects rays").
     The raster pass stays for the 2D UI.
   - *Path tracing.* The bounces are in (see "Bounce sampling" above).
     Q2RTX's light-sampling refinements are in: the light-count history,
@@ -2897,9 +3024,9 @@ done
   - *Denoising and upscaling.*
     - A-SVGF is ported (see above), with motion vectors (see "Motion
       vectors").
-    - TAAU and FSR 1.0 are in (see above). Q2RTX's dynamic resolution
-      (`drs_*`) and its `viewsize` render scale are not: the port's
-      `rtx_scale` sets the scale (Quake II's `viewsize` shrinks the view).
+    - TAAU and FSR 1.0 are in (see above), and so are Q2RTX's dynamic
+      resolution (`drs_*`) and its `viewsize` render scale (see "Render
+      scale and dynamic resolution").
   - *Image.*
     - HDR display output. `compositing.comp` runs only with Q2RTX's
       denoiser off, where the port has its own resolve.
@@ -2916,7 +3043,8 @@ done
     and so on.
     - No name is registered before its feature works, so none claims a
       behaviour `vkpt` doesn't have.
-    - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`,
+    - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`
+      (the preview's only, since `viewsize` took it over in `vkpt`),
       `rtx_media`, `rtx_upscale` (the preview's only), `rtx_reflections`,
       `rtx_alias_*`, and
       `rtx_denoise` until A-SVGF replaces our filter. When a Q2RTX cvar

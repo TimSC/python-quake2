@@ -62,6 +62,26 @@ def test_refdef_particles_follow_the_view() -> None:
     assert not len(effects.refdef_particles(RefDef(), PALETTE, settings))
 
 
+def test_light_markers_have_their_own_colour_and_radius() -> None:
+    # Q2RTX's cl_show_lights particles: color -1 reads their own bytes at
+    # their brightness, and their radius replaces pt_particle_size
+    from quake2.client.scene import OWN_COLOR, Particle
+
+    refdef = RefDef(vieworg=np.zeros(3, dtype=np.float32),
+                    viewangles=np.zeros(3, dtype=np.float32),
+                    particles=[Particle(origin=np.array((50.0, 0.0, 0.0)), color=255, alpha=0.5),
+                               Particle(origin=np.array((50.0, 0.0, 0.0)), color=OWN_COLOR,
+                                        alpha=1.0, rgb=(255, 0, 0), brightness=3.0,
+                                        radius=10.0)],
+                    num_particles=2)
+    particles = effects.refdef_particles(refdef, PALETTE, effects.EffectSettings())
+    assert particles.records[1].tolist() == pytest.approx([3.0, 0.0, 0.0, 1.0])
+    assert particles.records[0, :3].tolist() == pytest.approx([1.0, 1.0, 1.0])
+    quads = particles.vertices.reshape(2, 4, 3) - 50.0 * np.array([1.0, 0.0, 0.0])
+    assert np.abs(quads[1]).max() == pytest.approx(10.0)
+    assert np.abs(quads[0]).max() == pytest.approx(0.5 * 0.5 ** 0.05)
+
+
 def test_glows_are_q2rtxs_brightnesses() -> None:
     settings = effects.EffectSettings(emissive=7.0)
     glows = [ParticleGlow.DIM, ParticleGlow.NORMAL, ParticleGlow.EMISSIVE]

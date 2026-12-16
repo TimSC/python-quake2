@@ -135,7 +135,9 @@ IR_GOGGLES_COLORIZE = 0.8
 LUMINANCE_ROW = BLEND_ROW + 2
 # the image's sizes and FSR's settings, two rows (see Scaling.write)
 SCALE_ROW = LUMINANCE_ROW + 1
-STYLE_ROW = SCALE_ROW + 2
+# Q2RTX's debug views: bloom_debug and tm_debug (see DebugViews)
+DEBUG_ROW = SCALE_ROW + 2
+STYLE_ROW = DEBUG_ROW + 1
 PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
 # the last row's x is Q2RTX's temporal_blend_factor (the photo mode's)
@@ -143,6 +145,11 @@ FILTER_ROWS = 9
 # Reflection and refraction: the bounces, the time, the camera's medium and
 # the water density.
 REFRACT_ROW = FILTER_ROW + FILTER_ROWS
+# Q2RTX's most reflection and refraction bounces (main.c)
+MAX_REFLECT_REFRACT = 10
+# Q2RTX's tex_invalid_texture_image: a model skin with no picture is
+# traced in it
+INVALID_TEXTURE = np.array([[[255, 0, 255, 255]]], dtype=np.uint8)
 # the water normal map's atlas descriptor, and the world's transparent
 # instance (see WorldTracer.transparent_world); the second row's w is
 # pt_caustics (see Refraction)
@@ -191,7 +198,11 @@ LIGHTING_ROW = VIEW_ROW + 1
 # Q2RTX's depth of field (see DepthOfField)
 DOF_ROW = LIGHTING_ROW + 2
 FRAME_ROWS = DOF_ROW + 1
-TONE_BUFFER_WORDS = 128 + 129 + 1
+# the tone curve's words: the histogram, the curve, the adapted EV and the
+# histogram's tallest bin
+TONE_BUFFER_WORDS = 128 + 129 + 1 + 1
+# a host-visible word the tone pass writes the adapted EV to, for tm_debug
+TONE_FEEDBACK_BINDING = 17
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
 HISTORY_LIMIT = 64
@@ -850,19 +861,30 @@ def camera_medium(bsp: Bsp, origin: Sequence[float]) -> Medium:
 @dataclass(frozen=True, slots=True)
 class Refraction:
     """Q2RTX's reflection and refraction settings: pt_reflect_refract, the
-    reflection or refraction bounces (0 to 2), pt_water_density, the
-    scale of the extinction in water, slime and lava, and pt_caustics,
-    whether the direct light is focused and coloured by the water and glass
-    it comes through."""
+    reflection or refraction bounces (0 to 10, as Q2RTX's main.c clamps
+    them), pt_water_density, the scale of the extinction in water, slime
+    and lava, pt_caustics, whether the direct light is focused and
+    coloured by the water and glass it comes through, and thick_glass,
+    whether the glass refracts as a solid (Q2RTX's pt_thick_glass, see
+    thick_glass_enabled) rather than as a thin sheet."""
 
     bounces: int = 2
     water_density: float = 0.5
     caustics: bool = True
+    thick_glass: bool = False
 
     def write(self, frame: np.ndarray, time: float, medium: Medium) -> None:
-        frame[REFRACT_ROW] = max(0, min(2, self.bounces)), time, medium, self.water_density
-        # world.comp's transparent_world.w
+        frame[REFRACT_ROW] = (max(0, min(MAX_REFLECT_REFRACT, self.bounces)), time, medium,
+                              self.water_density)
+        # world.comp's water_normal_map.w and transparent_world.w
+        frame[TRANSPARENT_ROW, 3:] = np.asarray([int(self.thick_glass)], "<u4").view("<f4")
         frame[TRANSPARENT_ROW + 1, 3:] = np.asarray([int(self.caustics)], "<u4").view("<f4")
+
+
+def thick_glass_enabled(thick_glass: float, filtered: bool) -> bool:
+    """Q2RTX's pt_thick_glass: 2 always, 1 without the denoiser (its photo
+    mode's, or flt_enable 0)."""
+    return thick_glass == 2 or (thick_glass == 1 and not filtered)
 
 
 @dataclass(frozen=True, slots=True)
@@ -946,6 +968,26 @@ class DepthOfField:
         # Q2RTX rounds the polygon's sides
         frame[DOF_ROW] = (max(0.0, self.aperture), self.focus,
                           float(math.floor(self.aperture_type + 0.5)), self.aperture_angle)
+
+
+@dataclass(frozen=True, slots=True)
+class DebugViews:
+    """Q2RTX's debug views of the post-processing.
+
+    - bloom (bloom_debug): 1, 2 or 3 shows the bloom's quarter-size image
+      in place of the view, stretched over it: after the downscale, after
+      the horizontal blur, or after the vertical one. The bloom is then not
+      blended in, and the tone mapping maps that image.
+    - tone_mapping (tm_debug): 1 overlays the luminance histogram as a bar
+      chart at the bottom left, 2 the tone curve.
+    """
+
+    bloom: int = 0
+    tone_mapping: int = 0
+
+    def write(self, frame: np.ndarray) -> None:
+        frame[DEBUG_ROW, :2] = (self.bloom if 1 <= self.bloom <= 3 else 0,
+                                self.tone_mapping if 1 <= self.tone_mapping <= 2 else 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1850,6 +1892,9 @@ class WorldTracer:
         )
         # each kind's count; None until its first build, which the scene needs
         self.effect_counts: list[int | None] = [None, None, None]
+        # whether this frame traces an explosion or flash model, which the
+        # effects rays see
+        self.traced_explosions = False
         self.sprite_textures: dict[str, TextureDescriptor | None] = {}
         self.texture_resources = lifetime.enter_context(ExitStack())
         self.retired_textures = lifetime.enter_context(ExitStack())
@@ -1887,6 +1932,24 @@ class WorldTracer:
             | device.vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         ))
         self.light_stats_cleared = False
+        # the GPU's time for a trace's work, for Q2RTX's dynamic resolution
+        # (its profiler's frame time): two timestamps
+        self.timestamps: Any = None
+        self.timestamp_period = 0.0  # nanoseconds a tick
+        self.timestamps_written = False
+        limits = self.properties.limits
+        if limits.timestampComputeAndGraphics and limits.timestampPeriod > 0:
+            vk = device.vk
+            self.timestamps = vk.vkCreateQueryPool(device.handle, vk.VkQueryPoolCreateInfo(
+                queryType=vk.VK_QUERY_TYPE_TIMESTAMP, queryCount=2), None)
+            lifetime.callback(vk.vkDestroyQueryPool, device.handle, self.timestamps, None)
+            self.timestamp_period = float(limits.timestampPeriod)
+        # the last trace's GPU time, in milliseconds (None until known)
+        self.gpu_milliseconds: float | None = None
+        # the adapted EV, read back for tm_debug's text (Q2RTX's feedback)
+        self.tone_feedback = lifetime.enter_context(allocate_buffer(
+            device, 16, device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, host_visible=True,
+        ))
         self.light_list = self._upload(lifetime, list_bytes, MAX_LIGHT_LIST_NODES * 4)
         self.surface_clusters = self._upload(lifetime, cluster_bytes)
         shaders = Path(__file__).parent / "shaders"
@@ -2118,7 +2181,8 @@ class WorldTracer:
                 sets,
                 reflections=self.has_specular,
                 variants=variants,
-                fixed=((LIGHT_STATS_BINDING, self.light_stats),),
+                fixed=((LIGHT_STATS_BINDING, self.light_stats),
+                       (TONE_FEEDBACK_BINDING, self.tone_feedback)),
             )
             self.frame_resources.close()
             self.retired_textures.close()
@@ -2220,7 +2284,12 @@ class WorldTracer:
             return None
         if name not in self.skin_layouts:
             self.skin_layouts[name] = None
-            base = self._store_alias_texture(self.load_skin(name, ImageType.SKIN))
+            pixels = self.load_skin(name, ImageType.SKIN)
+            if pixels is None:
+                # Q2RTX's material has no base image, so its texture index
+                # is 0: the invalid texture, a magenta texel
+                pixels = INVALID_TEXTURE
+            base = self._store_alias_texture(pixels)
             if base is not None:
                 material = Material()
                 emissive: TextureDescriptor = (0, 0, 0)
@@ -2389,6 +2458,7 @@ class WorldTracer:
         instance's cluster, pose and animation work (animation_record's
         targets; empty for none)."""
         self.primary_aliases.clear()
+        self.traced_explosions = False
         if not aliases:
             self.alias_surface_layout = ()
             return b"", (), [], [], []
@@ -2461,6 +2531,8 @@ class WorldTracer:
             offset = surface_offsets[material_key]
             if pose.primary and offset != SHADOW_ONLY_INSTANCE:
                 self.primary_aliases.add(pose.entity_id)
+                # seen by the effects rays only (alias.py's instance_mask)
+                self.traced_explosions |= pose.radiance is not None
             instances.append(geometry.instance(self.device, pose, offset))
             clusters.append(-1)
             if offset != SHADOW_ONLY_INSTANCE:
@@ -2731,6 +2803,29 @@ class WorldTracer:
         # each trace writes one and reads the other, then swaps them
         return self.history[1 - self.history_buffer]
 
+    def _read_timestamps(self) -> None:
+        """The last trace's GPU time into gpu_milliseconds, once its work is
+        done (the next trace waits for it anyway)."""
+        if not self.timestamps_written:
+            return
+        self.timestamps_written = False
+        vk = self.device.vk
+        self.device.finish()
+        ticks = vk.ffi.new("uint64_t[2]")
+        vk.vkGetQueryPoolResults(
+            self.device.handle, self.timestamps, 0, 2, vk.ffi.sizeof(ticks), ticks, 8,
+            vk.VK_QUERY_RESULT_64_BIT | vk.VK_QUERY_RESULT_WAIT_BIT)
+        self.gpu_milliseconds = (ticks[1] - ticks[0]) * self.timestamp_period * 1e-6
+
+    def adapted_ev(self) -> float | None:
+        """The tone mapping's adapted luminance, in stops, as a recent frame
+        left it (Q2RTX's feedback, read a frame or two late), or None
+        without tone mapping."""
+        if not self.tone_enabled:
+            return None
+        with vulkan_errors(self.device.vk), self.tone_feedback.mapped() as mapped:
+            return float(np.frombuffer(bytes(mapped[:4]), "<f4")[0])
+
     def read_output(self) -> bytes:
         """The last traced frame's RGBA bytes."""
         self.device.finish()
@@ -2746,6 +2841,7 @@ class WorldTracer:
         filtered: bool = True,
         accumulate: float = 0.0,
         depth_of_field: DepthOfField | None = None,
+        debug_views: DebugViews | None = None,
         reflections: bool = True,
         brushes: Sequence[BrushInstance] = (),
         aliases: Sequence[AliasShadow] = (),
@@ -2865,10 +2961,15 @@ class WorldTracer:
             frame[SPECULAR_ROW, 1] = 1.0
         (lighting or LightingSwitches()).write(frame)
         (depth_of_field or DepthOfField()).write(frame)
+        (debug_views or DebugViews()).write(frame)
+        if not bloom_enabled:
+            # as Q2RTX's, it shows only when the bloom passes run
+            frame[DEBUG_ROW, 0] = 0.0
         (god_rays or GodRays()).write(frame, self.world_bounds)
         write_cameras(frame, self.cameras if show_cameras else ())
         frame[EFFECTS_ROW, :3] = (
-            effect_settings.softness, effect_settings.brightness, any(self.effect_counts)
+            effect_settings.softness, effect_settings.brightness,
+            any(self.effect_counts) or self.traced_explosions,
         )
         frame[EFFECTS_ROW + 1, 0] = effect_settings.beam_softness
         if effect_settings.fog_volumes is not None:
@@ -3040,12 +3141,14 @@ class WorldTracer:
                 self.light_stats_cleared = True
                 animate = ((self.animate_pass, (self.animation_count, 1, 1))
                            if self.animation_count else None)
+                self._read_timestamps()
                 dispatch_query(
                     self.device, trace, self.groups, self.builds, resolve,
                     exposure=meter if auto_exposure else None,
                     postprocess=postprocess, clear=clear, animate=animate,
-                    wait=not self.asynchronous,
+                    timestamps=self.timestamps, wait=not self.asynchronous,
                 )
+                self.timestamps_written = self.timestamps is not None
                 self.animation_count = 0
             self.auto_exposure_active = auto_exposure
             if tone_enabled:

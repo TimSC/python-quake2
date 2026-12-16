@@ -64,3 +64,7 @@ class Renderer:
     api_version: int = API_VERSION
     # Q2RTX's REF_TYPE_VKPT: the client lights explosions as Q2RTX's does
     path_traced: bool = False
+    # Q2RTX's R_SetAlphaScale: the opacity the 2D drawing that follows is
+    # drawn at (the HUD's, which vkpt's photo mode fades); None if the
+    # renderer draws everything opaque
+    set_alpha_scale: Callable[[float], None] | None = None

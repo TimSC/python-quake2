@@ -70,6 +70,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // tm_min_luminance and tm_max_luminance, in stops (world.py's LUMINANCE_ROW)
     vec4 tone_limits;
     vec4 scaling[2];
+    // bloom_debug and tm_debug (world.py's DEBUG_ROW)
+    vec4 debug_views;
     vec4 light_styles[64];
     vec4 previous_light_styles[64];
     // Q2RTX's flt_* cvars, in the order world.py's Denoiser writes them.

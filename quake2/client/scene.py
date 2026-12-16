@@ -105,12 +105,23 @@ class ParticleGlow(IntEnum):
     EMISSIVE = 2
 
 
+# A particle's colour that isn't a palette index: Q2RTX's -1, whose own
+# colour is in Particle.rgb (cl_show_lights' light markers).
+OWN_COLOR = -1
+
+
 @dataclass(slots=True)
 class Particle:
     origin: np.ndarray = field(default_factory=_vec)
-    color: int = 0
+    color: int = 0  # a palette index, or OWN_COLOR
     alpha: float = 0.0
     glow: ParticleGlow = ParticleGlow.NORMAL
+    # With OWN_COLOR (Q2RTX's light markers): the colour in bytes, how
+    # bright the path tracer makes it and the radius it gives it, in place
+    # of the glow and pt_particle_size.
+    rgb: tuple[int, int, int] = (0, 0, 0)
+    brightness: float = 0.0
+    radius: float = 0.0
 
 
 @dataclass(slots=True)
@@ -192,3 +203,6 @@ class RefImport:
     # whether the pause command paused the game, with no menu or console
     # up (Q2RTX's cl_paused 2, which starts vkpt's photo mode)
     paused_by_command: Any = None
+    # the opacity of this frame's HUD (Q2RTX's SCR_SetHudAlpha), which
+    # vkpt's photo mode fades
+    set_hud_alpha: Any = None

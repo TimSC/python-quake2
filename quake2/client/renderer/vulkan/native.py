@@ -59,6 +59,15 @@ from quake2.client.renderer.vulkan.photo_mode import (
     ReferenceMode,
     depth_of_field_enabled,
 )
+from quake2.client.renderer.vulkan.resolution import (
+    MAX_SCALE_RANGE,
+    MIN_SCALE_RANGE,
+    TARGET_RANGE,
+    VIEWSIZE_RANGE,
+    DynamicResolution,
+    ResolutionSettings,
+    render_size,
+)
 from quake2.client.renderer.vulkan.scene import (
     DepthFill,
     SceneContext,
@@ -84,6 +93,7 @@ from quake2.client.renderer.vulkan.world import (
     Bloom,
     BloomTransition,
     Bounces,
+    DebugViews,
     Denoiser,
     DepthOfField,
     Fsr,
@@ -97,6 +107,7 @@ from quake2.client.renderer.vulkan.world import (
     SunLight,
     TextureFilter,
     ToneCurve,
+    thick_glass_enabled,
 )
 from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
@@ -236,6 +247,21 @@ CVARS = (
     ("accumulation_frames", "pt_accumulation_rendering_framenum", "500", 0),
     # Q2RTX's depth of field
     ("dof", "pt_dof", "1", CVAR_ARCHIVE),
+    # Q2RTX's debug views of the bloom and the tone mapping (DebugViews)
+    ("bloom_debug", "bloom_debug", "0", 0),
+    ("tm_debug", "tm_debug", "0", 0),
+    # Q2RTX's render scale (the client's viewsize, which only shrinks the
+    # view under the other renderers) and its dynamic resolution
+    # (resolution.py)
+    ("viewsize", "viewsize", "100", CVAR_ARCHIVE),
+    ("drs_enable", "drs_enable", "0", CVAR_ARCHIVE),
+    ("drs_target", "drs_target", "60", CVAR_ARCHIVE),
+    ("drs_minscale", "drs_minscale", "50", 0),
+    ("drs_maxscale", "drs_maxscale", "100", 0),
+    ("drs_gain", "drs_gain", "20", 0),
+    ("drs_adjust_up", "drs_adjust_up", "0.92", 0),
+    ("drs_adjust_down", "drs_adjust_down", "0.98", 0),
+    ("drs_last_scale", "drs_last_scale", "0", CVAR_ARCHIVE),
     ("aperture", "pt_aperture", "2", 0),
     ("aperture_angle", "pt_aperture_angle", "0", 0),
     ("aperture_type", "pt_aperture_type", "0", 0),
@@ -243,8 +269,10 @@ CVARS = (
     ("nearest", "pt_nearest", "0", CVAR_ARCHIVE),
     ("projection", "pt_projection", "0", CVAR_ARCHIVE),
     # Q2RTX's reflections and refractions through water, slime, glass and
-    # the TRANS walls: how many (0 to 2), and the extinction in water.
+    # the TRANS walls: how many (0 to 10), and the extinction in water.
     ("reflect_refract", "pt_reflect_refract", "2", 0),
+    # Q2RTX's thick glass: 0 off, 1 without the denoiser, 2 always
+    ("thick_glass", "pt_thick_glass", "0", 0),
     ("water_density", "pt_water_density", "0.5", 0),
     ("caustics", "pt_caustics", "1", CVAR_ARCHIVE),
     # Q2RTX's indirect lighting: the bounce rays (0, 0.5, 1 or 2; archived,
@@ -419,6 +447,18 @@ class VkptCvars:
     accumulation: Any = None
     accumulation_frames: Any = None
     dof: Any = None
+    thick_glass: Any = None
+    bloom_debug: Any = None
+    tm_debug: Any = None
+    viewsize: Any = None
+    drs_enable: Any = None
+    drs_target: Any = None
+    drs_minscale: Any = None
+    drs_maxscale: Any = None
+    drs_gain: Any = None
+    drs_adjust_up: Any = None
+    drs_adjust_down: Any = None
+    drs_last_scale: Any = None
     aperture: Any = None
     aperture_angle: Any = None
     aperture_type: Any = None
@@ -572,7 +612,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # Q2RTX's models: an .md2's .md3, where the game data has one
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
-        self.init_traced_world(scale_default="100", denoise_cvar=False, trace_transparent=True,
+        self.init_traced_world(denoise_cvar=False, trace_transparent=True,
                                asynchronous=True)
         # The RTX media pack, mounted in init() and unmounted in shutdown()
         self.media_search: SearchPath | None = None
@@ -580,6 +620,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.menu_bloom = MenuBloom()
         self.photo_mode = PhotoMode()
         self.reference_mode: ReferenceMode | None = None
+        self.alpha_scale = 1.0  # set_alpha_scale's
+        self.resolution = DynamicResolution()
         self.fog = FogVolumes()
         self.sky_box: tuple[tuple[np.ndarray, ...] | None, float, tuple[float, ...]] = (
             None, 0.0, (0.0, 0.0, 0.0),
@@ -687,6 +729,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
     def shutdown(self) -> None:
         for command in ("modellist", "imagelist", "screenshot", "fog"):
             self.ri.remove_command(command)
+        if self.resolution.current:
+            # the next run starts near it
+            self.ri.cvar_set("drs_last_scale", str(self.resolution.current))
         try:
             if self.device is not None:
                 self.device.finish()
@@ -982,6 +1027,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.sky_box = None, 0.0, (0.0, 0.0, 0.0)
         # Q2RTX latches the local time when the map loads, for the clock sun presets.
         self.latched_time = time.time()
+        self.resolution.last_frame_world = False
         self.close_traced_world()
         super().begin_registration(map_name)
         self.load_traced_world(map_name, mounted_materials=True)
@@ -993,7 +1039,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         texture = self._texture(image)
         if texture is not None and self.presentation is not None:
             self.presentation.draw2d.quad(texture, x, y, width, height, image.sl, image.tl,
-                                          image.sh, image.th, color)
+                                          image.sh, image.th, self._faded(color))
 
     def _fill(self, x: float, y: float, width: float, height: float,
               rgba: tuple[float, float, float, float]) -> None:
@@ -1025,6 +1071,17 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if image is not None:
             self._quad(image, x, y, w, h)
 
+    def set_alpha_scale(self, alpha: float) -> None:
+        """The opacity of the 2D drawing that follows (Q2RTX's
+        R_SetAlphaScale): the client's HUD's, which the photo mode fades."""
+        self.alpha_scale = max(0.0, min(1.0, alpha))
+
+    def _faded(self, color: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        if self.alpha_scale >= 1.0:
+            return color
+        red, green, blue, alpha = color
+        return red, green, blue, round(alpha * self.alpha_scale)
+
     def draw_char_scaled(self, x: int, y: int, num: int, scale: float) -> None:
         """An 8x8 character; one above the screen's top isn't drawn."""
         self._draw_char(x, y, num, scale, WHITE)
@@ -1039,7 +1096,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if coords is None or texture is None or self.presentation is None:
             return
         size = 8 * scale
-        self.presentation.draw2d.quad(texture, x, y, size, size, *coords, color=color)
+        self.presentation.draw2d.quad(texture, x, y, size, size, *coords,
+                                      color=self._faded(color))
 
     def draw_tile_clear(self, x: int, y: int, w: int, h: int, name: str) -> None:
         """Repeats a tile over the rectangle, around a smaller view."""
@@ -1124,6 +1182,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             printing.error(ERR_DROP, "R_RenderView: NULL worldmodel")
             return
         self.view.refdef = refdef
+        # set again by this frame's trace, when it traces
+        self.reference_mode = None
         x, y, width, height = refdef.x, refdef.y, refdef.width, refdef.height
         blend = tuple(float(c) for c in refdef.blend[:4])
         # under water, with Q2RTX's pt_waterwarp, the view is drawn off screen
@@ -1141,6 +1201,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         elif self.cvars.r_drawworld.value:
             fill = self._trace(refdef)
         if fill is not None:
+            # its time is the world's: the dynamic resolution may use it
+            self.resolution.last_frame_world = True
             # the tone curve mixed the blend into the traced view, as Q2RTX's
             # tone mapping does (ToneCurve.blend)
             blend = (0.0, 0.0, 0.0, 0.0)
@@ -1383,10 +1445,18 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def _draw_photo_progress(self, refdef: RefDef) -> None:
         """Q2RTX's progress line, centred above the view, with
-        pt_accumulation_rendering 1."""
-        if self.reference_mode is None or self.cvars.accumulation.value != 1:
+        pt_accumulation_rendering 1, the HUD fading with it; with 2 the
+        HUD is hidden at once."""
+        if self.reference_mode is None:
+            return
+        mode = self.cvars.accumulation.value
+        if mode == 2:
+            self._set_hud_alpha(0.0)
+            return
+        if mode != 1:
             return
         text, alpha = self.photo_mode.progress(self.cvars.accumulation_frames.value)
+        self._set_hud_alpha(alpha)
         if alpha <= 0.0:
             return
         scale = 2.0
@@ -1405,6 +1475,67 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 for index, char in enumerate(line):
                     self._draw_char(line_x + index * 8 * scale + offset, line_y + offset,
                                     ord(char), scale, color)
+
+    def _resolution_settings(self) -> ResolutionSettings:
+        """The render scale's cvars, clamped as Q2RTX's change callbacks
+        clamp them."""
+        cvars = self.cvars
+        for cvar, (low, high) in ((cvars.viewsize, VIEWSIZE_RANGE),
+                                  (cvars.drs_target, TARGET_RANGE),
+                                  (cvars.drs_minscale, MIN_SCALE_RANGE),
+                                  (cvars.drs_maxscale, MAX_SCALE_RANGE)):
+            if not cvar.modified:
+                continue
+            cvar.modified = False
+            clamped = max(low, min(high, int(cvar.value)))
+            if clamped != cvar.value:
+                self.ri.cvar_set(cvar.name, str(clamped))
+            if cvar is cvars.viewsize:
+                printing.printf(f"Resolution scale: {clamped}%\n")
+        return ResolutionSettings(
+            viewsize=int(cvars.viewsize.value),
+            enable=bool(int(cvars.drs_enable.value)),
+            target=float(int(cvars.drs_target.value)),
+            min_scale=int(cvars.drs_minscale.value),
+            max_scale=int(cvars.drs_maxscale.value),
+            adjust_up=cvars.drs_adjust_up.value,
+            adjust_down=cvars.drs_adjust_down.value,
+            gain=cvars.drs_gain.value,
+            last_scale=int(cvars.drs_last_scale.value),
+        )
+
+    def _process_resolution(self) -> None:
+        """Q2RTX's drs_process, at the start of each frame, from the last
+        trace's GPU time."""
+        accumulating = (self.cvars.accumulation.value > 0 and self.ri.paused_by_command is not None
+                        and self.ri.paused_by_command())
+        milliseconds = None
+        if self.tracer is not None:
+            milliseconds = self.tracer.gpu_milliseconds
+            self.tracer.gpu_milliseconds = None
+        self.resolution.process(self._resolution_settings(), accumulating, milliseconds)
+
+    def render_size(self, width: int, height: int) -> tuple[int, int]:
+        """Q2RTX's render extent: viewsize's percentage of the view, or the
+        dynamic resolution's."""
+        return render_size(width, height, self.resolution.scale(self._resolution_settings()))
+
+    def _set_hud_alpha(self, alpha: float) -> None:
+        if self.ri.set_hud_alpha is not None:
+            self.ri.set_hud_alpha(alpha)
+
+    def _draw_tone_debug(self) -> None:
+        """Q2RTX's tm_debug text (vkpt_tone_mapping_draw_debug): the
+        adapted luminance, at the bottom left of the window."""
+        if not self.cvars.tm_debug.value or self.tracer is None or self.presentation is None:
+            return
+        adapted_ev = self.tracer.adapted_ev()
+        if adapted_ev is None:
+            return
+        text = f"Adapted luminance: {2.0**adapted_ev:8.6f} (ev: {adapted_ev:f})"
+        y = self.presentation.swapchain.extent[1] - 10
+        for index, char in enumerate(text):
+            self._draw_char(10 + index * 8, y, ord(char), 1.0, (255, 255, 255, 255))
 
     def _screen_blend(self, refdef: RefDef) -> tuple[float, float, float, float]:
         """The refdef's full-screen blend for the tone curve: Q2RTX's
@@ -1489,9 +1620,11 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                     cvars.aperture_angle.value,
                 ) if depth_of_field_enabled(cvars.dof.value, reference is not None, filtered,
                                             cvars.projection.value) else None,
+                debug_views=DebugViews(int(cvars.bloom_debug.value), int(cvars.tm_debug.value)),
                 refraction=Refraction(reflect_refract,
                                       max(0.0, cvars.water_density.value),
-                                      cvars.caustics.value != 0),
+                                      cvars.caustics.value != 0,
+                                      thick_glass_enabled(cvars.thick_glass.value, filtered)),
                 bounces=bounces,
                 specular=Specular(
                     cvars.direct_roughness_threshold.value,
@@ -1570,6 +1703,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def begin_frame(self, _camera_separation: float) -> None:
         self.scene_traced = False
+        self.alpha_scale = 1.0
+        self._process_resolution()
         if self.cvars.r_vsync.modified:
             self.cvars.r_vsync.modified = False
             self.remake_presentation = True
@@ -1598,6 +1733,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         presentation, device = self.presentation, self.device
         if presentation is None or device is None:
             return
+        # Q2RTX's R_EndFrame draws it over the HUD
+        if self.scene_traced:
+            self._draw_tone_debug()
         try:
             with vulkan_errors(device.vk):
                 self._draw_frame(device, presentation)
@@ -1789,4 +1927,5 @@ def get_ref_api(imports: RefImport) -> interface.Renderer:
         end_world_renderpass=renderer.end_world_renderpass,
         end_frame=renderer.end_frame,
         path_traced=True,
+        set_alpha_scale=renderer.set_alpha_scale,
     )

@@ -33,6 +33,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // tm_min_luminance and tm_max_luminance, in stops (world.py's LUMINANCE_ROW)
     vec4 tone_limits;
     vec4 scaling[2];
+    // bloom_debug and tm_debug (world.py's DEBUG_ROW)
+    vec4 debug_views;
 };
 layout(std430, set = 0, binding = 10) writeonly buffer Output {
     uint pixels[];
@@ -74,6 +76,20 @@ void main() {
                           get_sample(vertical, base + ivec2(1, 1), quarter), fraction.x);
         vec3 halo = mix(top, bottom, fraction.y);
         vec3 color = mix(get_sample(hdr, pixel, size), halo, clamp(post_settings.x, 0.0, 1.0));
+        int debug_stage = int(debug_views.x);
+        if (debug_stage != 0) {
+            // Q2RTX's bloom_debug: the stage's quarter-size image, blitted
+            // with a linear filter over the whole view, in place of it
+            int stage = debug_stage == 1 ? down : debug_stage == 2 ? horizontal : vertical;
+            vec2 stretched = (vec2(pixel) + 0.5) * vec2(quarter) / vec2(size) - 0.5;
+            ivec2 corner = ivec2(floor(stretched));
+            vec2 weight = fract(stretched);
+            color = mix(mix(get_sample(stage, corner, quarter),
+                            get_sample(stage, corner + ivec2(1, 0), quarter), weight.x),
+                        mix(get_sample(stage, corner + ivec2(0, 1), quarter),
+                            get_sample(stage, corner + ivec2(1, 1), quarter), weight.x),
+                        weight.y);
+        }
         if (tone_curve.x > 0.0) {
             put_sample(hdr, pixel, size, color);
             return;

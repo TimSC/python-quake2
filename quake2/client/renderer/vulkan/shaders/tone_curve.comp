@@ -35,8 +35,12 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // the size the post-processing works at, and the output's; whether a
     // later pass (the upscaler, FSR) takes the image, and FSR's settings
     vec4 scaling[2];
+    // bloom_debug and tm_debug (world.py's DEBUG_ROW)
+    vec4 debug_views;
 };
 layout(std430, set = 0, binding = 10) writeonly buffer Output { uint pixels[]; };
+// read back for tm_debug's text (world.py's TONE_FEEDBACK_BINDING)
+layout(std430, set = 0, binding = 17) writeonly buffer Feedback { float adapted_ev; };
 
 shared uint group_histogram[BINS];
 
@@ -56,10 +60,14 @@ void solve(int histogram) {
     float probability[BINS];
     float slopes[BINS];
     float mass = 0.0;
+    float tallest = 0.0;
     for (int i = 0; i < BINS; ++i) {
         probability[i] = 1.0 + float(data[histogram + i]) / HISTOGRAM_SCALE;
         mass += probability[i];
+        tallest = max(tallest, probability[i]);
     }
+    // tm_debug 1 draws the bins against the tallest, as Q2RTX's normalized[]
+    data[meter + 1] = floatBitsToUint(tallest);
 
     float cursor = 0.0;
     float weighted_ev = 0.0;
@@ -84,6 +92,7 @@ void solve(int histogram) {
         ev = adapt(uintBitsToFloat(data[meter]), ev);
     }
     data[meter] = floatBitsToUint(ev);
+    adapted_ev = ev;
 
     // Q2RTX minimizes weighted squared changes to contrast. The constrained
     // solution is s_i = max(0, 1 - lambda / p_i). Find its multiplier by bisection.
@@ -180,6 +189,38 @@ void store_display(int index, vec3 color) {
     }
 }
 
+// Q2RTX's tm_debug (tone_mapping_apply.comp's show_bar_chart): a bar
+// chart of the histogram, or of the curve, at the bottom left, its size
+// following the TAA output's height over the window's; its colour, alpha
+vec4 bar_chart(ivec2 pixel, ivec2 size, int histogram, bool show_curve) {
+    float scale = float(size.y) / scaling[0].w;
+    float bin_width = 2.0 * scale;
+    ivec2 chart = ivec2(float(BINS) * bin_width, 100.0 * scale);
+    ivec2 top_left, bottom_right;
+    top_left.x = int(10.0 * scale);
+    bottom_right.y = size.y - int(22.0 * scale);
+    top_left.y = bottom_right.y - chart.y - 1;
+    bottom_right.x = top_left.x + chart.x + 1;
+    if (any(lessThan(pixel, top_left)) || any(greaterThan(pixel, bottom_right))) {
+        return vec4(0.0);
+    }
+    if (pixel.x == top_left.x || pixel.x == bottom_right.x
+        || pixel.y == top_left.y || pixel.y == bottom_right.y) {
+        return vec4(0.5);
+    }
+    int bin = min(int(float(pixel.x - top_left.x - 1) / bin_width), BINS - 1);
+    float height = float(bottom_right.y - pixel.y + 1) / float(chart.y);
+    int curve = histogram + BINS;
+    float value;
+    if (show_curve) {
+        value = 0.5 * uintBitsToFloat(data[curve + bin]) / tone_curve.x + 1.0;
+    } else {
+        float tallest = uintBitsToFloat(data[curve + BINS + 2]);
+        value = (1.0 + float(data[histogram + bin]) / HISTOGRAM_SCALE) / tallest;
+    }
+    return height <= value ? vec4(1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+}
+
 void main() {
     // the TAA's output size: the window's with TAAU
     ivec2 size = ivec2(scaling[0].xy);
@@ -263,6 +304,10 @@ void main() {
         float scaled = luma * exp2(bias - 2.0 - uintBitsToFloat(data[curve + BINS + 1]));
         float reinhard = scaled * (1.0 + scaled / (white * white)) / (1.0 + scaled);
         mapped = mix(mapped, color * (reinhard / luma), tone_apply.w);
+        if (debug_views.y != 0.0) {
+            vec4 chart = bar_chart(pixel, size, histogram, debug_views.y == 2.0);
+            mapped = mix(clamp(mapped, 0.0, 1.0), chart.rgb, chart.a);
+        }
         store_display(index, mapped);
     }
 }

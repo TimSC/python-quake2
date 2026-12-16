@@ -112,6 +112,25 @@ class Scene:
         light.color[2] = b
         self.num_lights += 1
 
+    def add_light_markers(self) -> None:
+        """Q2RTX's cl_show_lights: a particle on each light, of its colour
+        and the radius of its sphere, as bright as its brightest channel."""
+        for light in self.lights[:self.num_lights]:
+            if self.num_particles >= ref.MAX_PARTICLES:
+                return
+            brightness = float(max(light.color))
+            p = self.particles[self.num_particles]
+            p.origin[:] = light.origin
+            p.color = ref.OWN_COLOR
+            p.alpha = 1.0
+            p.radius = light.radius
+            p.brightness = brightness
+            # Q2RTX's bytes: each channel over the brightest, clamped
+            r, g, b = (int(min(255.0, max(0.0, c / brightness * 255.0))) if brightness else 0
+                       for c in light.color)
+            p.rgb = (r, g, b)
+            self.num_particles += 1
+
     def add_light_style(self, style: int, r: float, g: float, b: float) -> None:
         # the C's test, which lets MAX_LIGHTSTYLES itself through
         if style < 0 or style > ref.MAX_LIGHTSTYLES:
@@ -142,6 +161,7 @@ class ViewCvars:
     cl_testparticles: Any
     cl_testentities: Any
     cl_testlights: Any
+    cl_show_lights: Any
     cl_stats: Any
 
 
@@ -328,6 +348,8 @@ class View:
             self._test_entities()
         if cvars.cl_testlights.value:
             self._test_lights()
+        if cvars.cl_show_lights.value:
+            scene.add_light_markers()
         if cvars.cl_testblend.value:
             refdef.blend[:] = (1, 0.5, 0.25, 0.5)
         self._offset_view(stereo_separation)
@@ -443,6 +465,8 @@ class View:
             cl_testparticles=get("cl_testparticles", "0", 0),
             cl_testentities=get("cl_testentities", "0", 0),
             cl_testlights=get("cl_testlights", "0", 0),
+            # Q2RTX's
+            cl_show_lights=get("cl_show_lights", "0", 0),
             cl_stats=get("cl_stats", "0", 0),
         )
 

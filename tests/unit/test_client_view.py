@@ -33,6 +33,27 @@ def test_scene_light_and_style():
     assert scene.num_lights == 0
 
 
+def test_light_markers_are_q2rtx_show_lights_particles():
+    # cl_show_lights: a particle of each light's colour, over its brightest
+    # channel, as bright as that channel and as large as its sphere
+    scene = view.Scene()
+    scene.add_light(np.array([1, 2, 3], dtype=np.float32), 200, 2.0, 1.0, 0.0, radius=5.0)
+    scene.add_light_markers()
+    marker = scene.particles[0]
+    assert scene.num_particles == 1
+    assert marker.origin.tolist() == [1, 2, 3]
+    assert (marker.color, marker.rgb, marker.brightness, marker.radius, marker.alpha) == (
+        ref.OWN_COLOR, (255, 127, 0), 2.0, 5.0, 1.0)
+
+
+def test_particle_rgb_reads_markers_own_colour():
+    from quake2.client.renderer.shared import particle_rgb
+
+    palette = np.array([(i, i, i, 255) for i in range(256)], dtype=np.uint8)
+    particles = [ref.Particle(color=7), ref.Particle(color=ref.OWN_COLOR, rgb=(1, 2, 3))]
+    assert particle_rgb(particles, palette).tolist() == [[7, 7, 7], [1, 2, 3]]
+
+
 def test_sort_entities_groups_by_model_then_skin():
     scene = view.Scene()
     models = [object(), object()]

@@ -170,13 +170,15 @@ def dispatch_query(
     postprocess: tuple[ComputePass, ...] = (),
     clear: tuple[Buffer, int, int] | None = None,
     animate: ComputePass | None = None,
+    timestamps: Any = None,
     wait: bool = True,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host
     readback. clear zeroes a buffer's range (offset and size) first, and
     animate runs before the builds (the models' poses, whose vertices they
-    take). Without wait, the work is left pending on the device
-    (device.finish)."""
+    take). timestamps, a query pool of two, gets the GPU's time at the
+    work's start and end. Without wait, the work is left pending on the
+    device (device.finish)."""
     vk = device.vk
     build_stage = vk.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
     compute_stage = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
@@ -197,6 +199,9 @@ def dispatch_query(
         dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
     )
     with device.commands(wait) as command:
+        if timestamps is not None:
+            vk.vkCmdResetQueryPool(command, timestamps, 0, 2)
+            vk.vkCmdWriteTimestamp(command, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0)
         if clear is not None:
             buffer, offset, size = clear
             vk.vkCmdFillBuffer(command, buffer.handle, offset, size, 0)
@@ -275,3 +280,6 @@ def dispatch_query(
             0,
             None,
         )
+        if timestamps is not None:
+            vk.vkCmdWriteTimestamp(command, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                   timestamps, 1)

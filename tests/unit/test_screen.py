@@ -118,3 +118,46 @@ def test_console_slides_at_its_speed(monkeypatch):
     assert engine.client.screen.con_current == pytest.approx(0.3)
     engine.client.screen.run_console()
     assert engine.client.screen.con_current == 0.5  # stops half way down
+
+
+def test_the_crosshair_starts_the_hud_at_the_renderers_opacity(drawing, monkeypatch):
+    # Q2RTX's SCR_SetHudAlpha: the renderer sets it while it draws the view
+    # (vkpt's photo mode), and the HUD from the crosshair on is drawn at it
+    scales = []
+    monkeypatch.setattr(vid, "set_alpha_scale", scales.append)
+    hud = engine.client.screen
+    hud.set_hud_alpha(0.25)
+    monkeypatch.setattr(engine.client.view, "cvars",
+                        SimpleNamespace(crosshair=SimpleNamespace(value=0.0)))
+    hud.draw_crosshair()
+    assert scales == [0.25]
+
+
+@pytest.mark.parametrize(("path_traced", "viewsize", "vrect"), [
+    (False, 60, (128, 96, 384, 288)),
+    # Q2RTX's viewsize is vkpt's render scale: the view fills the screen
+    (True, 60, (0, 0, 640, 480)),
+    (True, 150, (0, 0, 640, 480)),
+])
+def test_viewsize_under_vkpt_is_the_render_scale(drawing, monkeypatch, path_traced, viewsize,
+                                                 vrect):
+    hud = engine.client.screen
+    monkeypatch.setattr(vid, "path_traced", lambda: path_traced)
+    monkeypatch.setattr(hud, "cvars", SimpleNamespace(viewsize=SimpleNamespace(value=viewsize)))
+    hud._calc_vrect()
+    assert (hud.vrect.x, hud.vrect.y, hud.vrect.width, hud.vrect.height) == vrect
+
+
+@pytest.mark.parametrize(("path_traced", "viewsize", "step", "result"), [
+    (False, 90, 10, 100), (False, 100, -10, 90),
+    # Q2RTX's steps: 5 below 100 going up, to 100 going down, else 10
+    (True, 90, 10, 95), (True, 100, 10, 110), (True, 100, -10, 95), (True, 110, -10, 100),
+])
+def test_sizeup_and_sizedown_steps(drawing, monkeypatch, path_traced, viewsize, step, result):
+    hud = engine.client.screen
+    settings = []
+    monkeypatch.setattr(vid, "path_traced", lambda: path_traced)
+    monkeypatch.setattr(hud, "cvars", SimpleNamespace(viewsize=SimpleNamespace(value=viewsize)))
+    monkeypatch.setattr(engine.cvars, "set_value", lambda name, value: settings.append(value))
+    hud._resize_view(step)
+    assert settings == [result]

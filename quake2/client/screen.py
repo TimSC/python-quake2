@@ -154,6 +154,9 @@ class Screen:
         self.vrect = Rect()  # where the 3D view goes
         self.center = CenterPrint()
         self.crosshair_pic = ""
+        # the HUD's opacity this frame, which the renderer may lower while
+        # it draws the view (Q2RTX's scr.hud_alpha: vkpt's photo mode)
+        self.hud_alpha = 1.0
         self.crosshair_width = 0
         self.crosshair_height = 0
         # the debug graph's samples: value and color
@@ -269,12 +272,18 @@ class Screen:
             self._draw_center_string()
 
     def _calc_vrect(self) -> None:
+        vrect = self.vrect
+        if vid.path_traced():
+            # Q2RTX's viewsize is vkpt's render scale (25 to 200, which
+            # vkpt keeps it to): the view fills the screen
+            vrect.x, vrect.y = 0, 0
+            vrect.width, vrect.height = vid.display.width, vid.display.height
+            return
         viewsize = self.cvars.viewsize
         if viewsize.value < 40:
             self.engine.cvars.set("viewsize", "40")
         if viewsize.value > 100:
             self.engine.cvars.set("viewsize", "100")
-        vrect = self.vrect
         vrect.x, vrect.y, vrect.width, vrect.height = calc_vrect(
             vid.display.width, vid.display.height, viewsize.value)
 
@@ -407,7 +416,7 @@ class Screen:
         vrect = self.vrect
         if self.con_current == 1.0:
             return  # a full screen console
-        if self.cvars.viewsize.value == 100:
+        if self.cvars.viewsize.value == 100 or vid.path_traced():
             return  # a full screen view
         if self.client.level.cinematic_time > 0:
             return  # a full screen cinematic
@@ -722,7 +731,14 @@ class Screen:
                              f"Avg: {0.001 * mean:5.2f}ms"[:63], scale * 10, scale)
             self.add_dirty_point(vid.display.width, scale + 10)  # the C's slip: scale + 10
 
+    def set_hud_alpha(self, alpha: float) -> None:
+        """The HUD's opacity this frame (Q2RTX's SCR_SetHudAlpha)."""
+        self.hud_alpha = alpha
+
     def draw_crosshair(self) -> None:
+        # the HUD's first piece: from here on, its opacity (Q2RTX's
+        # SCR_Draw2D)
+        vid.set_alpha_scale(self.hud_alpha)
         cvars = self.client.view.cvars
         if not cvars.crosshair.value:
             return
@@ -756,7 +772,9 @@ class Screen:
         self._reset_palette()
         self._calc_vrect()
         self._tile_clear()
+        self.hud_alpha = 1.0
         self.client.view.render_view(separation)
+        vid.set_alpha_scale(self.hud_alpha)
         self.execute_layout(cl.configstrings[CS_STATUSBAR])
         self._draw_speed()
         layouts = cl.frame.player_state.stats[STAT_LAYOUTS]
@@ -771,6 +789,7 @@ class Screen:
         if cvars.debuggraph.value or cvars.timegraph.value or cvars.netgraph.value:
             self._draw_debug_graph()
         self._draw_pause()
+        vid.set_alpha_scale(1.0)
         self._draw_console()
         self.client.menus.stack.draw()
         if self.draw_loading:
@@ -822,8 +841,13 @@ class Screen:
         vid.end_frame()
 
     def _resize_view(self, step: int) -> None:
-        """sizeup, sizedown: the view 10% bigger or smaller."""
-        self.engine.cvars.set_value("viewsize", self.cvars.viewsize.value + step)
+        """sizeup, sizedown: the view 10% bigger or smaller. Under vkpt,
+        where viewsize is the render scale, Q2RTX's steps: 5 below 100
+        (up) or to 100 (down), 10 beyond."""
+        viewsize = self.cvars.viewsize.value
+        if vid.path_traced() and (viewsize < 100 if step > 0 else viewsize <= 100):
+            step //= 2
+        self.engine.cvars.set_value("viewsize", viewsize + step)
 
     def init(self) -> None:
         def get(name: str, default: str, flags: int = 0) -> Any:

@@ -15,7 +15,7 @@ line); ``EffectGeometry`` keeps a kind's GPU buffer and the bottom-level
 build they go into.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Self
@@ -35,7 +35,7 @@ from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 from quake2.client.renderer.vulkan.light_lists import cluster_points
 from quake2.client.renderer.vulkan.model_lights import LightPoly
-from quake2.client.scene import EXPLOSION_SPRITES, MAX_ENTITIES, RefDef
+from quake2.client.scene import EXPLOSION_SPRITES, MAX_ENTITIES, OWN_COLOR, Particle, RefDef
 from quake2.shared import vectors
 from quake2.shared.effects import RF_BEAM
 
@@ -173,13 +173,24 @@ def particle_colors(indices: np.ndarray, alphas: np.ndarray, brightness: np.ndar
     return colors
 
 
+def own_colors(colors: np.ndarray, particles: Sequence[Particle], own: np.ndarray) -> None:
+    """cl_show_lights' markers (OWN_COLOR) at places own in colors: their
+    own bytes made linear and scaled by their own brightness, as Q2RTX's
+    cast_u32_to_f32_color reads color -1."""
+    for i in own.tolist():
+        marker = particles[i]
+        colors[i, :3] = decode_srgb(np.array(marker.rgb)) * marker.brightness
+
+
 def particle_quads(origins: np.ndarray, alphas: np.ndarray, view_origin: np.ndarray,
-                   view_up: np.ndarray, size: float) -> np.ndarray:
+                   view_up: np.ndarray, size: float,
+                   radii: np.ndarray | None = None) -> np.ndarray:
     """Each particle's quad, as Q2RTX's write_particle_geometry: facing the
     camera, its sides the cross products of the direction to the camera and
     the view's up (not made unit, as Q2RTX's), scaled by the size and by
-    alpha^0.05, so a fading particle shrinks a little. Corners (4n, 3) in
-    the order (-x +y), (+x +y), (+x -y), (-x -y)."""
+    alpha^0.05, so a fading particle shrinks a little, or by its own radius
+    where it has one (radii, 0 for none: cl_show_lights' markers). Corners
+    (4n, 3) in the order (-x +y), (+x +y), (+x -y), (-x -y)."""
     origins = np.asarray(origins, dtype=np.float64)
     toward = np.asarray(view_origin, dtype=np.float64) - origins
     length = np.linalg.norm(toward, axis=1, keepdims=True)
@@ -187,6 +198,8 @@ def particle_quads(origins: np.ndarray, alphas: np.ndarray, view_origin: np.ndar
     x_axis = np.cross(toward, np.asarray(view_up, dtype=np.float64))
     y_axis = np.cross(x_axis, toward)
     scale = (size * np.power(np.maximum(np.asarray(alphas, dtype=np.float64), 0.0), 0.05))
+    if radii is not None:
+        scale = np.where(radii != 0.0, radii, scale)
     x_axis *= scale[:, None]
     y_axis *= scale[:, None]
     corners = np.stack([origins - x_axis + y_axis, origins + x_axis + y_axis,
@@ -238,9 +251,17 @@ def refdef_particles(refdef: RefDef, palette: np.ndarray, settings: EffectSettin
     alphas = np.array([particle.alpha for particle in particles], dtype=np.float32)
     indices = np.array([particle.color for particle in particles], dtype=np.int64)
     glows = np.array([particle.glow for particle in particles], dtype=np.intp)
+    colors = particle_colors(indices, alphas, settings.glow_brightness(glows), palette)
+    own = np.flatnonzero(indices == OWN_COLOR)
+    radii = None
+    if len(own):
+        own_colors(colors, particles, own)
+        radii = np.zeros(len(particles))
+        radii[own] = [particles[i].radius for i in own.tolist()]
     return Quads(
-        particle_quads(origins, alphas, np.asarray(refdef.vieworg), up, settings.particle_size),
-        particle_colors(indices, alphas, settings.glow_brightness(glows), palette),
+        particle_quads(origins, alphas, np.asarray(refdef.vieworg), up, settings.particle_size,
+                       radii),
+        colors,
     )
 
 

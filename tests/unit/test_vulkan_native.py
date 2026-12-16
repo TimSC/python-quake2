@@ -128,7 +128,9 @@ def _renderer() -> native.VkptRenderer:
         return SimpleNamespace(name=name, string=default, value=float(default)
                                if default.replace(".", "").isdigit() else 0.0, modified=False)
 
-    imports = SimpleNamespace(cvar_get=cvar_get, add_command=lambda *_: None)
+    imports = SimpleNamespace(cvar_get=cvar_get, add_command=lambda *_: None,
+                              cvar_set=lambda *_: None, paused_by_command=lambda: False,
+                              set_hud_alpha=None)
     renderer = native.VkptRenderer(imports)  # type: ignore[arg-type]
     renderer.register_cvars()
     renderer.palette[:] = [(i, i, i, 255) for i in range(255)] + [(0, 0, 0, 0)]
@@ -485,3 +487,30 @@ def test_the_pause_command_starts_q2rtxs_photo_mode(paused: bool, accumulation: 
     renderer.cvars.accumulation.value = accumulation
     mode = renderer._reference_mode(RefDef(width=320, height=200), None)
     assert (mode is not None) == photo
+
+
+@pytest.mark.parametrize(("accumulation", "accumulated", "hud_alpha"),
+                         [(1, 1, 1.0), (1, 5 + 128 + 25, 0.5), (1, 5 + 128 + 60, 0.0),
+                          (2, 1, 0.0), (0, 1, None)])
+def test_the_photo_mode_fades_or_hides_the_hud(accumulation: float, accumulated: int,
+                                               hud_alpha: float | None) -> None:
+    # Q2RTX's SCR_SetHudAlpha: with pt_accumulation_rendering 1 the HUD
+    # fades with the progress line, over 50 frames once the frames are
+    # averaged; with 2 it is hidden at once
+    renderer = _renderer()
+    alphas: list[float] = []
+    renderer.ri.set_hud_alpha = alphas.append
+    renderer.cvars.accumulation.value = accumulation
+    renderer.cvars.accumulation_frames.value = 128
+    renderer.reference_mode = native.ReferenceMode(1.0, 4, 0.0)
+    renderer.photo_mode.accumulated = accumulated
+    renderer._draw_photo_progress(RefDef(width=320, height=200))
+    assert alphas == ([] if hud_alpha is None else [hud_alpha])
+
+
+def test_the_alpha_scale_fades_the_2d_drawing_until_the_next_frame() -> None:
+    renderer = _renderer()
+    renderer.set_alpha_scale(0.5)
+    assert renderer._faded((10, 20, 30, 255)) == (10, 20, 30, 128)
+    renderer.begin_frame(0.0)
+    assert renderer._faded((10, 20, 30, 255)) == (10, 20, 30, 255)
