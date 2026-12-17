@@ -23,26 +23,29 @@ without consulting the cluster file (``bsp_mesh_create_custom_sky_prims``).
 They also join the sky geometry used by bounce rays, so a bounce can tell
 the difference between a sky surface and a ray that missed the scene.
 
-The file's other half — ``!all_lava``, which turns every LAVA surface with a
-downward-facing plane into a light — is not ported. Q2RTX's own
-``collect_light_polys`` already makes those surfaces light polygons, and so
-does this port's radiance path for any texinfo with an emissive map, so
-adding them here would light them twice.
+The file's other half is ``!all_lava``. Q2RTX's
+``collect_sky_and_lava_light_polys`` also makes LAVA faces with an emissive map
+into light polygons, whole and in their map's average colour, separately from
+``collect_light_polys`` (which takes only light materials, and the shipped lava
+is none): in a map whose file says ``!all_lava`` every lava face whose plane
+faces down in its ring's winding (a floor), elsewhere the lava triangles that
+look into a listed cluster (``lava_lights``).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 import numpy as np
 
 from q2data.bsp import Bsp, SurfaceFlags
 from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.light_lists import (
+    LavaLights,
     PortalLights,
     assign_clusters,
     cluster_points,
-    triangle_clusters,
 )
-from quake2.client.renderer.vulkan.mesh import face_ring
+from quake2.client.renderer.vulkan.mesh import face_ring, surface_plane_z, without_collinear
 
 # Q2RTX's vkpt.h: MAX_SKY_CLUSTERS, how many entries the file may list.
 MAX_SKY_CLUSTERS = 1024
@@ -57,6 +60,9 @@ SKY_NAME_FALLBACK = {"demo1": "base1", "demo2": "base2", "demo3": "base3"}
 
 EMPTY_PORTALS = PortalLights(
     np.zeros((0, 3, 3), dtype="<f4"), np.zeros(0, dtype=np.int32), np.zeros(0, dtype="<f4")
+)
+EMPTY_LAVA = LavaLights(
+    np.zeros((0, 3, 3), dtype="<f4"), np.zeros(0, dtype=np.int32), np.zeros((0, 3), dtype="<f4")
 )
 
 
@@ -76,8 +82,18 @@ def sky_file_name(map_name: str) -> str:
     return SKY_NAME_FALLBACK.get(map_name, map_name)
 
 
-def load_sky_clusters(read: Callable[[str], bytes], map_name: str) -> tuple[int, ...] | None:
-    """Read a map's ``maps/sky/<map>.txt``; ``None`` when it lists no cluster.
+@dataclass(slots=True)
+class SkyFile:
+    """A map's ``maps/sky/<map>.txt``: the clusters whose sky surfaces are
+    lights (None when it lists none), and whether every lava floor is one
+    (``!all_lava``)."""
+
+    clusters: tuple[int, ...] | None = None
+    all_lava: bool = False
+
+
+def load_sky_file(read: Callable[[str], bytes], map_name: str) -> SkyFile:
+    """Read a map's ``maps/sky/<map>.txt``.
 
     A comment's content runs to the end of the line, as in Q2RTX's files, where
     a whole map can be commented out ("nothing here - underground"). Q2RTX logs
@@ -87,18 +103,18 @@ def load_sky_clusters(read: Callable[[str], bytes], map_name: str) -> tuple[int,
     try:
         content = read(f"maps/sky/{sky_file_name(map_name)}.txt")
     except FileNotFoundError:
-        return None
+        return SkyFile()
     clusters: list[int] = []
+    all_lava = False
     for line in content.decode("latin-1").splitlines():
         for token in line.split("#", 1)[0].split():
             if token == "!all_lava":
-                # Parsed and dropped: see the module docstring.
-                continue
-            if len(clusters) < MAX_SKY_CLUSTERS:
+                all_lava = True
+            elif len(clusters) < MAX_SKY_CLUSTERS:
                 clusters.append(_atoi(token))
     # Kept in the file's order with its duplicates: Q2RTX scans the list per
     # triangle, and a set would only hide that from a test.
-    return tuple(clusters) if clusters else None
+    return SkyFile(tuple(clusters) if clusters else None, all_lava)
 
 
 def load_sky_obj(read: Callable[[str], bytes], map_name: str) -> np.ndarray | None:
@@ -186,30 +202,13 @@ def bounce_sky_geometry(
     ``custom`` is ``load_sky_obj``'s triangles, which join whatever the file
     gave and are never filtered by it.
     """
-    if not len(bsp.models):
-        raise FormatError("BSP has no world model")
     listed = frozenset(sky_clusters or ())
-    world = bsp.models[0]
-    first, count = int(world["first_face"]), int(world["num_faces"])
-    triangles: list[tuple[int, int, int]] = []
-    faces: list[int] = []
-    for index in range(first, first + count):
-        face = bsp.faces[index]
-        texinfo = int(face["texinfo"])
-        if not 0 <= texinfo < len(bsp.texinfo):
-            # Q2RTX skips a face with no texinfo; a broken one cannot be a sky.
-            continue
-        flags = int(bsp.texinfo["flags"][texinfo])
-        is_sky = bool(flags & SurfaceFlags.SKY)
-        if not is_sky:
-            continue
-        ring = face_ring(bsp, index)
-        triangles.extend((ring[0], ring[i + 1], ring[i]) for i in range(1, len(ring) - 1))
-        faces.extend([index] * (len(ring) - 2))
-
+    triangles, faces = _world_fans(
+        bsp, lambda texinfo: bool(int(bsp.texinfo["flags"][texinfo]) & SurfaceFlags.SKY)
+    )
     groups: list[PortalLights] = []
     ordinary = np.empty((0, 3, 3), dtype="<f4")
-    if triangles:
+    if len(triangles):
         ordinary, lights = _face_lights(bsp, triangles, faces, listed, bsp_sky_lights)
         groups.append(lights)
     if custom is not None and len(custom):
@@ -217,33 +216,111 @@ def bounce_sky_geometry(
     return ordinary, _merge(groups)
 
 
+def lava_lights(
+    bsp: Bsp,
+    sky_clusters: tuple[int, ...] | None,
+    colors: Mapping[int, np.ndarray],
+    *,
+    all_lava: bool = False,
+) -> LavaLights:
+    """Q2RTX's lava light polygons (``collect_sky_and_lava_light_polys``).
+
+    ``colors`` gives each LAVA texinfo with an emissive map its light colour:
+    the map's average glow times the material's emissive factor, as Q2RTX
+    uploads it. Every world face with one is fanned like a sky face, and a
+    triangle is kept when the point a unit off it is in a cluster and, in an
+    ``!all_lava`` map, its face's plane points down in the ring's winding,
+    otherwise that cluster is a listed sky cluster (``is_sky_or_lava_cluster``,
+    which asks the sky list for lava as for sky).
+    """
+    triangles, faces = _world_fans(bsp, lambda texinfo: texinfo in colors)
+    if not len(triangles):
+        return EMPTY_LAVA
+    positions = np.ascontiguousarray(bsp.vertices["point"], dtype="<f4")
+    clusters = assign_clusters(bsp, cluster_points(positions, triangles, 1.0))
+    listed = frozenset(sky_clusters or ())
+    floors: dict[int, bool] = {}
+    keep = np.zeros(len(triangles), dtype=bool)
+    for k, (cluster, face) in enumerate(zip(clusters.tolist(), faces, strict=True)):
+        if cluster < 0:
+            continue
+        if all_lava:
+            if face not in floors:
+                z = surface_plane_z(face_ring(bsp, face), positions)
+                floors[face] = z is not None and z < 0.0
+            keep[k] = floors[face]
+        else:
+            keep[k] = cluster in listed
+    texinfos = bsp.faces["texinfo"][np.asarray(faces, dtype=np.int64)[keep]]
+    return LavaLights(
+        np.ascontiguousarray(positions[triangles[keep]], dtype="<f4"),
+        clusters[keep].astype(np.int32),
+        np.array([colors[int(texinfo)] for texinfo in texinfos], dtype="<f4").reshape(-1, 3),
+    )
+
+
+def _world_fans(bsp: Bsp, chosen: Callable[[int], bool]) -> tuple[np.ndarray, list[int]]:
+    """The world model's faces whose texinfo is ``chosen``, fanned as Q2RTX
+    fans its sky and lava light polygons, and the face of each triangle.
+
+    The ring loses its collinear corners first (``without_collinear``), and a
+    triangle with no area is dropped, as ``get_triangle_off_center`` refuses
+    it. The fan runs ``(p0, p[i + 2], p[i + 1])``: see ``bounce_sky_geometry``.
+    """
+    if not len(bsp.models):
+        raise FormatError("BSP has no world model")
+    world = bsp.models[0]
+    first, count = int(world["first_face"]), int(world["num_faces"])
+    positions = np.ascontiguousarray(bsp.vertices["point"], dtype="<f4")
+    triangles: list[tuple[int, int, int]] = []
+    faces: list[int] = []
+    for index in range(first, first + count):
+        texinfo = int(bsp.faces[index]["texinfo"])
+        if not 0 <= texinfo < len(bsp.texinfo):
+            # Q2RTX skips a face with no texinfo; a broken one is neither sky
+            # nor lava.
+            continue
+        if not chosen(texinfo):
+            continue
+        ring = face_ring(bsp, index)
+        if any(corner >= len(positions) for corner in ring):
+            raise FormatError("BSP sky light references an invalid vertex")
+        ring = without_collinear(ring, positions)
+        triangles.extend((ring[0], ring[i + 1], ring[i]) for i in range(1, len(ring) - 1))
+        faces.extend([index] * max(len(ring) - 2, 0))
+    indices = np.asarray(triangles, dtype=np.int64).reshape(-1, 3)
+    corners = positions[indices]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    solid = np.any(normals != 0, axis=1)
+    return indices[solid], [face for face, kept in zip(faces, solid.tolist(), strict=True) if kept]
+
+
 def _face_lights(
     bsp: Bsp,
-    triangles: list[tuple[int, int, int]],
+    triangles: np.ndarray,
     faces: list[int],
     listed: frozenset[int],
     bsp_sky_lights: int,
 ) -> tuple[np.ndarray, PortalLights]:
-    """Partition the sky into ordinary surfaces and analytic lights."""
-    indices = np.asarray(triangles, dtype="<u4")
+    """Partition the sky into ordinary surfaces and analytic lights. Q2RTX
+    looks each triangle up a whole unit off its face
+    (``get_triangle_off_center(..., 1.f)``)."""
     positions = np.ascontiguousarray(bsp.vertices["point"], dtype="<f4")
-    if np.any(indices >= len(positions)):
-        raise FormatError("BSP sky light references an invalid vertex")
     if not listed and bsp_sky_lights <= 0:
-        return positions[indices], EMPTY_PORTALS
-    clusters = triangle_clusters(bsp, positions, indices)
+        return positions[triangles], EMPTY_PORTALS
+    clusters = assign_clusters(bsp, cluster_points(positions, triangles, 1.0))
     lights = int(bsp_sky_lights)
     keep = np.fromiter(
         (
-            (int(cluster) in listed)
+            (cluster >= 0 and cluster in listed)
             or (lights > 0 and _admitted(int(bsp.faces[face]["texinfo"]), bsp, lights))
-            for cluster, face in zip(clusters, faces, strict=True)
+            for cluster, face in zip(clusters.tolist(), faces, strict=True)
         ),
         dtype=bool,
         count=len(clusters),
     )
-    return positions[indices[~keep]], PortalLights(
-        np.ascontiguousarray(positions[indices[keep]], dtype="<f4"),
+    return positions[triangles[~keep]], PortalLights(
+        np.ascontiguousarray(positions[triangles[keep]], dtype="<f4"),
         clusters[keep].astype(np.int32),
         np.full(int(keep.sum()), SKY_RADIANCE, dtype="<f4"),
     )

@@ -58,6 +58,21 @@ class PortalLights:
 
 
 @dataclass(slots=True)
+class LavaLights:
+    """Light polygons of a fixed colour that are no surface's own triangles:
+    Q2RTX's lava light polygons (``collect_sky_and_lava_light_polys``), whole
+    faces fanned and lit with their emissive map's average colour.
+
+    ``vertices`` are ``(n, 3, 3)``, ``clusters`` each one's visibility cluster
+    and ``colors`` its linear RGB, the emissive factor applied.
+    """
+
+    vertices: np.ndarray
+    clusters: np.ndarray
+    colors: np.ndarray
+
+
+@dataclass(slots=True)
 class EmissiveRegion:
     """The glowing rectangle in one repeat of an emissive texture."""
 
@@ -439,6 +454,7 @@ def build_light_lists(
     portals: PortalLights | None = None,
     textured_lights: dict[int, tuple[np.ndarray, EmissiveRegion | None]] | None = None,
     pvs: np.ndarray | None = None,
+    lava: LavaLights | None = None,
 ) -> ClusterLightLists:
     """Collect the world's emissive triangles into per-cluster light lists.
 
@@ -452,6 +468,8 @@ def build_light_lists(
     ``portals`` are the sky openings (``sky_lights.portal_lights``), appended
     after the surface lights and joined to the lists the same way. They have no
     emitter surface, so their rows carry ``-1`` there as the model lights do.
+    ``lava`` (``sky_lights.lava_lights``) goes between the two, with its own
+    colours and no emitter either: the sky polygons stay the table's tail.
 
     ``pvs`` is the visibility the lists follow (``pvs_matrix``,
     ``load_patched_pvs``), at least ``bsp.visibility.num_clusters`` square;
@@ -467,7 +485,8 @@ def build_light_lists(
     pvs = visible_clusters(bsp, num_clusters, pvs)
 
     emissive = np.flatnonzero(radiance > 0)
-    if not len(emissive) and (portals is None or not len(portals.vertices)):
+    if (not len(emissive) and (portals is None or not len(portals.vertices))
+            and (lava is None or not len(lava.vertices))):
         return ClusterLightLists(
             np.zeros((0, LIGHT_POLY_VEC4S, 4), dtype="<f4"),
             np.zeros(num_clusters + 2, dtype=np.int32),
@@ -520,6 +539,20 @@ def build_light_lists(
         corners = vertices[baked].reshape(-1, 3)
         triangles = np.arange(len(corners)).reshape(-1, 3)
         light_clusters[baked] = assign_clusters(bsp, cluster_points(corners, triangles))
+    if lava is not None and len(lava.vertices):
+        vertices = np.concatenate((vertices, lava.vertices))
+        areas = np.concatenate((areas, 0.5 * np.linalg.norm(
+            np.cross(lava.vertices[:, 1] - lava.vertices[:, 0],
+                     lava.vertices[:, 2] - lava.vertices[:, 0]), axis=1)))
+        light_radiance = np.concatenate(
+            (light_radiance, lava.colors @ np.array([0.2126, 0.7152, 0.0722])))
+        emitters = np.concatenate((emitters, np.full(len(lava.vertices), -1.0)))
+        light_clusters = np.concatenate((light_clusters, lava.clusters))
+        colors = np.concatenate((colors, lava.colors))
+        # The flag stays clear: it says the emitter's light style applies,
+        # and lava has no emitter (Q2RTX gives it style 0). Without one the
+        # shader takes the vertices' colours, as for a model light.
+        baked = np.concatenate((baked, np.zeros(len(lava.vertices), dtype=bool)))
     if portals is not None and len(portals.vertices):
         # The sky openings join the same buffer and the same lists; their mass
         # is their area, since a sky light's radiance is the environment.

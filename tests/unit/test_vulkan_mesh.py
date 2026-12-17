@@ -744,7 +744,10 @@ def test_transparent_surfaces_keep_their_code_where_others_keep_radiance() -> No
     np.testing.assert_array_equal(surfaces[len(opaque.indices):, 0, 3], -Transparency.TRANS66)
     # the transparent ones' radiance, for the glow a path passing them sees
     np.testing.assert_array_equal(surfaces[len(opaque.indices):, NORMAL_ROW, 3], 0.5)
-    assert np.all(surfaces[: len(opaque.indices), NORMAL_ROW, 3] == 0.0)
+    # the opaque ones' traits: BSP lights, so light materials
+    from quake2.client.renderer.vulkan.world import SurfaceTraits
+
+    assert np.all(surfaces[: len(opaque.indices), NORMAL_ROW, 3] == SurfaceTraits.LIGHT)
 
 
 def test_opaque_surfaces_keep_their_traits_where_transparent_ones_keep_radiance() -> None:
@@ -770,6 +773,7 @@ def test_surface_traits_follow_the_flags_and_the_resolved_kind() -> None:
     assert surface_traits(SurfaceFlags.WARP | SurfaceFlags.LIGHT, MaterialKind.LAVA) == (
         SurfaceTraits.WARP | SurfaceTraits.LAVA)
     assert surface_traits(SurfaceFlags.FLOWING, MaterialKind.REGULAR) == SurfaceTraits.FLOWING
+    assert surface_traits(0, MaterialKind.REGULAR, light=True) == SurfaceTraits.LIGHT
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     constants = dict(re.findall(r"const int TRAIT_(\w+) = (\d+);", shader))
@@ -1157,6 +1161,12 @@ def test_only_light_materials_make_light_polygons(flag: str, lit: bool) -> None:
     surfaces = _world_surfaces(missing, bsp, [mesh], pack)
     assert (surfaces.materials.radiance > 0).all()
     assert surfaces.materials.light_texinfos(bsp).tolist() == [lit] * len(bsp.texinfo)
+    # and the shader's bounce rays leave out only a light's glow, which the
+    # light polygons already give (the LIGHT trait)
+    from quake2.client.renderer.vulkan.world import NORMAL_ROW, SurfaceTraits
+
+    traits = surfaces.triangles[:, NORMAL_ROW, 3].astype(int)
+    assert (((traits & SurfaceTraits.LIGHT) != 0) == lit).all()
 
 
 def test_an_animation_with_a_light_frame_makes_light_polygons() -> None:
@@ -1226,3 +1236,19 @@ def test_brush_model_animated_lights_take_their_frames_colour() -> None:
     assert polys is not None
     assert [poly.color for poly in polys] == [(5.0, 5.0, 5.0), (0.0, 2.0, 0.0)]
     assert stepping.color == (1.0, 0.0, 0.0)  # the loaded polygons stay as they were
+
+
+def test_without_collinear_drops_the_corners_on_a_straight_edge() -> None:
+    # Q2RTX's remove_collinear_edges: a corner in the middle of an edge, and a
+    # repeated corner, go; the first corner always stays.
+    from quake2.client.renderer.vulkan.mesh import surface_plane_z, without_collinear
+
+    points = np.array(
+        [[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 2, 0], [2, 2, 0], [0, 2, 0]], dtype="<f4"
+    )
+
+    assert without_collinear([0, 1, 2, 3, 4, 5], points) == [0, 2, 3, 5]
+    assert without_collinear([0, 2, 3, 5], points) == [0, 2, 3, 5]
+    # counter-clockwise from above: the normal points up
+    assert surface_plane_z([0, 2, 3, 5], points) == pytest.approx(1.0)
+    assert surface_plane_z([0, 1, 2], points) is None

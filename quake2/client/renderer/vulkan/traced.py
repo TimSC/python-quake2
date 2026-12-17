@@ -52,7 +52,7 @@ from quake2.client.renderer.vulkan.materials import (
     parse_materials,
 )
 from quake2.client.renderer.vulkan.mesh import Transparency
-from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters, load_sky_obj
+from quake2.client.renderer.vulkan.sky_lights import load_sky_file, load_sky_obj
 from quake2.client.renderer.vulkan.world import (
     Bloom,
     Bounces,
@@ -335,7 +335,7 @@ class TracedWorld:
                     # with the tracer instead of here.
                     archive = attempt.enter_context(ZipArchive(self.media_pack.string))
                     overrides = RtxMaterials(archive, map_name, surface_lights)
-                    sky_clusters = load_sky_clusters(archive.read, map_name)
+                    sky = load_sky_file(archive.read, map_name)
                     custom_sky = load_sky_obj(archive.read, map_name)
                     cameras = load_cameras(archive.read, map_name)
                     # the media pack ships the patched PVS; a mod may keep
@@ -353,7 +353,8 @@ class TracedWorld:
                             overrides=overrides,
                             load_skin=self._load_skin,
                             drop_nodraw=int(self.nodraw.value) != 0,
-                            sky_clusters=sky_clusters,
+                            sky_clusters=sky.clusters,
+                            all_lava=sky.all_lava,
                             bsp_sky_lights=int(self.bsp_sky_lights.value),
                             custom_sky=custom_sky,
                             trace_transparent=self.trace_transparent,
@@ -372,11 +373,12 @@ class TracedWorld:
             try:
                 with ExitStack() as attempt:
                     overrides = RtxMaterials(self._read, map_name, surface_lights)
+                    sky = load_sky_file(self._read, map_name)
                     tracer = WorldTracer(
                         device, attempt, self._read, bsp, *size,
                         overrides=overrides, load_skin=self._load_skin,
                         drop_nodraw=int(self.nodraw.value) != 0,
-                        sky_clusters=load_sky_clusters(self._read, map_name),
+                        sky_clusters=sky.clusters, all_lava=sky.all_lava,
                         bsp_sky_lights=int(self.bsp_sky_lights.value),
                         custom_sky=load_sky_obj(self._read, map_name),
                         trace_transparent=self.trace_transparent,

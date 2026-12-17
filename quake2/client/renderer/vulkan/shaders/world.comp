@@ -577,6 +577,7 @@ vec2 surface_uv(int surface, vec3 point) {
 const int TRAIT_FLOWING = 1;
 const int TRAIT_WARP = 2;
 const int TRAIT_LAVA = 4;
+const int TRAIT_LIGHT = 8;
 
 int surface_traits(int surface) {
     return triangles[surface].w < 0.0 ? 0 : int(triangles[surface + NORMAL_VECTOR].w);
@@ -1897,10 +1898,11 @@ float ggx_visibility(float cosine, float alpha_squared) {
 }
 
 // Whether a hit's emission is sampled as a polygon light (Q2RTX's
-// MATERIAL_FLAG_LIGHT), so a bounce ray must not count it again.
+// MATERIAL_FLAG_LIGHT), so a bounce ray must not count it again. Any other
+// glow (lava, the screens) lights the scene only through the bounce rays.
 bool polygon_emitter(int surface) {
     return surface < world_triangle_count * SURFACE_VECTORS &&
-           floatBitsToUint(triangles[surface + 4].y) != 0u;
+           (surface_traits(surface) & TRAIT_LIGHT) != 0;
 }
 
 // Q2RTX's sun_attenuation: the sun's bounce light fades out towards

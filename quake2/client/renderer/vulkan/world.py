@@ -105,7 +105,7 @@ from quake2.client.renderer.vulkan.model_lights import (
 )
 from quake2.client.renderer.vulkan.query import ComputePass, create_query_pipelines, dispatch_query
 from quake2.client.renderer.vulkan.sky import SKY_TEXTURE_BYTES
-from quake2.client.renderer.vulkan.sky_lights import bounce_sky_geometry
+from quake2.client.renderer.vulkan.sky_lights import bounce_sky_geometry, lava_lights
 from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
 from quake2.client.scene import (
     MAX_DLIGHTS,
@@ -564,12 +564,18 @@ class SurfaceTraits(IntFlag):
     # Q2RTX's lava takes no indirect light (indirect_lighting.rgen): it
     # glows, and its own bounce light upsets the denoiser
     LAVA = 4
+    # Q2RTX's MATERIAL_FLAG_LIGHT: the glow is sampled from the light
+    # polygons, so a bounce ray that hits the surface leaves it out
+    # (indirect_lighting.rgen's is_analytic_light); any other glow, as
+    # lava's, reaches the scene only through the bounce rays
+    LIGHT = 8
 
 
-def surface_traits(flags: int, kind: MaterialKind) -> SurfaceTraits:
-    """An opaque surface's traits from its texinfo's flags and its resolved
-    material kind (materials.surface_kind)."""
-    traits = SurfaceTraits(0)
+def surface_traits(flags: int, kind: MaterialKind, light: bool = False) -> SurfaceTraits:
+    """An opaque surface's traits from its texinfo's flags, its resolved
+    material kind (materials.surface_kind) and whether its material is a
+    light."""
+    traits = SurfaceTraits.LIGHT if light else SurfaceTraits(0)
     if flags & SurfaceFlags.FLOWING:
         traits |= SurfaceTraits.FLOWING
     if flags & SurfaceFlags.WARP:
@@ -595,6 +601,9 @@ class SurfaceMaterials:
     # is_light in its .mat, or a BSP light surface's synthesized material);
     # None: all are
     is_light: np.ndarray | None = None
+    # each texinfo's material emissive_factor, which Q2RTX's lava light
+    # polygons take alone; None: 1
+    emissive_factor: np.ndarray | None = None
 
     def light_texinfos(self, bsp: Bsp) -> np.ndarray:
         """Whether each texinfo makes light polygons: Q2RTX's
@@ -722,6 +731,7 @@ def _world_surfaces(
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
     is_light = np.zeros(len(bsp.texinfo), dtype=bool)
+    emissive_factor = np.ones(len(bsp.texinfo), dtype="<f4")
     traits = np.zeros(len(bsp.texinfo), dtype="<f4")
     light_textures = surface_light_textures(
         bsp, overrides.definitions if overrides is not None else {}, surface_lights
@@ -756,9 +766,11 @@ def _world_surfaces(
         uv_dimensions[index] = size
         uses_styles[index] = material.light_styles
         is_light[index] = material.is_light
+        emissive_factor[index] = material.emissive_factor
         flags = int(record["flags"])
         traits[index] = surface_traits(
-            flags, surface_kind(material.kind, bool(flags & SurfaceFlags.LIGHT), flags))
+            flags, surface_kind(material.kind, bool(flags & SurfaceFlags.LIGHT), flags),
+            material.is_light)
         layout = layouts[index]
         layout.view("<u4")[0, :3] = base_desc if base_desc[1] else (0, 1, 1)
         layout.view("<u4")[1, :3] = light_desc
@@ -786,7 +798,7 @@ def _world_surfaces(
 
     materials = SurfaceMaterials(
         layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles, traits,
-        is_light,
+        is_light, emissive_factor,
     )
     light_styles = np.concatenate([mesh.light_styles for mesh in meshes])
     codes = np.concatenate([
@@ -1434,6 +1446,32 @@ class AnimatedLights:
         polygons[self.polygons, 3, 1] = colors @ np.array([0.2126, 0.7152, 0.0722])
 
 
+def lava_colors(
+    materials: SurfaceMaterials,
+    texels: np.ndarray,
+    regions: dict[int, EmissiveRegion | None],
+) -> dict[int, np.ndarray]:
+    """The light colour of each LAVA texinfo with an emissive map: its glow's
+    average colour times the material's emissive factor, as Q2RTX uploads a
+    lava light polygon. ``regions`` caches the emissive regions by texel
+    offset, shared with the surface lights."""
+    colors: dict[int, np.ndarray] = {}
+    lava = (materials.traits.astype(np.int64) & SurfaceTraits.LAVA) != 0
+    for index in np.flatnonzero(lava):
+        offset, width, height = map(int, materials.layouts[index, 1, :3].view("<u4"))
+        if not width:
+            continue
+        if offset not in regions:
+            pixels = texels[offset:offset + width * height].view(np.uint8)
+            regions[offset] = emissive_region(pixels.reshape(height, width, 4))
+        region = regions[offset]
+        if region is None:
+            continue
+        factors = materials.emissive_factor
+        colors[int(index)] = region.color * (1.0 if factors is None else float(factors[index]))
+    return colors
+
+
 def animated_lights(
     animation: AnimatedSurfaces,
     light_materials: np.ndarray,
@@ -1561,6 +1599,7 @@ class WorldTracer:
         load_skin: SkinLoader | None = None,
         drop_nodraw: bool = False,
         sky_clusters: tuple[int, ...] | None = None,
+        all_lava: bool = False,
         bsp_sky_lights: int = 0,
         custom_sky: np.ndarray | None = None,
         trace_transparent: bool = False,
@@ -1577,7 +1616,8 @@ class WorldTracer:
         (load_patched_pvs), or without one the BSP's joined across those
         see-through surfaces, as Q2RTX joins it. blue_noise is Q2RTX's
         (load_blue_noise), which the tracer samples with; without it, it
-        hashes its random numbers."""
+        hashes its random numbers. sky_clusters and all_lava are the map's
+        sky file (sky_lights.load_sky_file)."""
         self.device = device
         self.width = self.height = 0
         self.output_size = (0, 0)
@@ -1724,6 +1764,10 @@ class WorldTracer:
             bsp, mesh.positions, mesh.indices,
             light_radiance, self.surface_stride, portals=portals,
             textured_lights=textured_lights, pvs=pvs,
+            lava=lava_lights(
+                bsp, sky_clusters,
+                lava_colors(world_surfaces.materials, texels, regions), all_lava=all_lava,
+            ),
         )
         self.polygon_count = len(lists.polygons)
         self.static_polygons = lists.polygons

@@ -100,6 +100,46 @@ def face_ring(bsp: Bsp, face_index: int) -> list[int]:
     return bsp.edges["v"][edges, (signed < 0).astype(np.intp)].tolist()
 
 
+def without_collinear(ring: list[int], points: np.ndarray) -> list[int]:
+    """The ring without the corners that sit on a straight edge, as Q2RTX's
+    remove_collinear_edges drops them before fanning a face.
+
+    Its walk is kept: the first corner always stays, a corner goes when it
+    repeats the one before or when the edges either side of it turn by less
+    than acos(0.999), and the next corner is tested against the one before
+    the removed corner. The arithmetic is float32, as the C's is.
+    """
+    corners = list(ring)
+    i = 1
+    while i < len(corners):
+        p0 = points[corners[i - 1]].astype(np.float32)
+        p1 = points[corners[i % len(corners)]].astype(np.float32)
+        p2 = points[corners[(i + 1) % len(corners)]].astype(np.float32)
+        e1, e2 = p1 - p0, p2 - p1
+        l1, l2 = np.float32(np.linalg.norm(e1)), np.float32(np.linalg.norm(e2))
+        remove = l1 == 0 or (l2 > 0 and float(np.dot(e1 / l1, e2 / l2)) > 0.999)
+        if remove:
+            del corners[i]
+        else:
+            i += 1
+    return corners
+
+
+def surface_plane_z(ring: list[int], points: np.ndarray) -> float | None:
+    """The z of the normal Q2RTX's get_surf_plane_equation gives a face: the
+    ring's corner triple with the longest cross product, in the ring's own
+    winding (into the solid). None for a face with no area."""
+    longest = 0.0
+    z: float | None = None
+    for i in range(len(ring) - 1):
+        v0, v1, v2 = (points[ring[(i + k) % len(ring)]].astype(np.float32) for k in range(3))
+        normal = np.cross(v1 - v0, v2 - v1)
+        length = float(np.linalg.norm(normal))
+        if length > longest:
+            longest, z = length, float(normal[2]) / length
+    return z
+
+
 def world_mesh(
     bsp: Bsp,
     model_index: int = 0,

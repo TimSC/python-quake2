@@ -11,8 +11,10 @@ from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.light_lists import build_light_lists
 from quake2.client.renderer.vulkan.mesh import face_ring, world_mesh
 from quake2.client.renderer.vulkan.sky_lights import (
+    SkyFile,
     bounce_sky_geometry,
-    load_sky_clusters,
+    lava_lights,
+    load_sky_file,
     load_sky_obj,
     portal_lights,
     sky_file_name,
@@ -53,7 +55,7 @@ def _sky_room(flags: int = SurfaceFlags.SKY, face: int = 2) -> Bsp:
 # -- the map's sky file -----------------------------------------------------
 
 
-def test_load_sky_clusters_reads_the_clusters_and_skips_comments() -> None:
+def test_load_sky_file_reads_the_clusters_and_skips_comments() -> None:
     # The shipped files: a comment header, clusters a line at a time, and
     # trailing comments after the numbers.
     content = (
@@ -65,25 +67,27 @@ def test_load_sky_clusters_reads_the_clusters_and_skips_comments() -> None:
         b"528"
     )
 
-    assert load_sky_clusters(_source({"maps/sky/q2dm1.txt": content}), "q2dm1") == (
-        104, 361, 362, 96, 98, 528,
+    assert load_sky_file(_source({"maps/sky/q2dm1.txt": content}), "q2dm1") == SkyFile(
+        (104, 361, 362, 96, 98, 528)
     )
 
 
-def test_load_sky_clusters_has_nothing_without_a_file_or_a_cluster() -> None:
+def test_load_sky_file_has_nothing_without_a_file_or_a_cluster() -> None:
     # A missing file and a file with only comments are both no sky lights.
-    assert load_sky_clusters(_source({}), "q2dm1") is None
-    assert load_sky_clusters(
+    assert load_sky_file(_source({}), "q2dm1") == SkyFile()
+    assert load_sky_file(
         _source({"maps/sky/lab.txt": b"# nothing here - underground\n"}), "lab"
-    ) is None
+    ) == SkyFile()
 
 
-def test_load_sky_clusters_takes_the_lava_mark_and_the_cluster_cap() -> None:
-    # !all_lava is parsed and dropped (the lava surfaces already light through
-    # their emissive maps), and the list stops at Q2RTX's MAX_SKY_CLUSTERS.
+def test_load_sky_file_takes_the_lava_mark_and_the_cluster_cap() -> None:
+    # !all_lava marks the map's lava floors as lights, and the list stops at
+    # Q2RTX's MAX_SKY_CLUSTERS.
     content = b"!all_lava\n" + b" ".join(b"%d" % i for i in range(2000))
-    clusters = load_sky_clusters(_source({"maps/sky/q2dm6.txt": content}), "q2dm6")
+    sky = load_sky_file(_source({"maps/sky/q2dm6.txt": content}), "q2dm6")
+    clusters = sky.clusters
 
+    assert sky.all_lava
     assert clusters is not None
     assert clusters[:3] == (0, 1, 2)
     assert len(clusters) == 1024
@@ -243,7 +247,7 @@ def test_sky_file_name_falls_back_for_the_demo_levels() -> None:
     read = _source({"maps/sky/base1.obj": b"v 0 0 0\nv 0 1 0\nv 1 1 0\nf 1 2 3\n"})
 
     assert load_sky_obj(read, "demo1") is not None
-    assert load_sky_clusters(read, "demo1") is None
+    assert load_sky_file(read, "demo1") == SkyFile()
 
 
 def test_portal_lights_need_a_world_model() -> None:
@@ -295,3 +299,88 @@ def test_portals_come_after_the_surface_lights() -> None:
     assert lists.polygons[0, 3, 1] == 2.0
     assert lists.polygons[1, 3, 0] == -1.0
     assert lists.polygons[2, 3, 0] == -1.0
+
+
+# -- lava light polygons ------------------------------------------------------
+
+LAVA_COLOR = np.array([0.5, 0.25, 0.0], dtype="<f4")
+
+
+def test_lava_lights_take_the_floors_of_an_all_lava_map() -> None:
+    # Face 5 is the room's floor and face 4 its ceiling. With !all_lava,
+    # Q2RTX takes a lava face whose ring's plane points down, whatever the
+    # sky list says, and leaves the ceiling.
+    bsp = box_room()
+    colors = {5: LAVA_COLOR, 4: LAVA_COLOR}
+
+    lava = lava_lights(bsp, None, colors, all_lava=True)
+
+    assert lava.vertices.shape == (2, 3, 3)
+    np.testing.assert_allclose(lava.vertices[:, :, 2], -bsp.vertices["point"][:, 2].max())
+    np.testing.assert_allclose(lava.colors, [LAVA_COLOR, LAVA_COLOR])
+    assert lava.clusters.tolist() == [0, 0]
+
+
+def test_lava_lights_elsewhere_follow_the_sky_clusters() -> None:
+    # Without !all_lava Q2RTX asks the sky list for lava as for sky: a lava
+    # triangle is a light where it looks into a listed cluster.
+    bsp = box_room()
+    colors = {4: LAVA_COLOR}
+
+    assert len(lava_lights(bsp, (0,), colors).vertices) == 2
+    assert not len(lava_lights(bsp, (7,), colors).vertices)
+    assert not len(lava_lights(bsp, None, colors).vertices)
+    # a face that is not lava is never one
+    assert not len(lava_lights(bsp, (0,), {}).vertices)
+
+
+def test_lava_lights_join_the_lists_between_the_surfaces_and_the_sky() -> None:
+    bsp = _sky_room()
+    mesh = world_mesh(bsp)
+    radiance = np.zeros(len(mesh.indices), dtype="<f4")
+    radiance[0] = 2.0
+    portals = portal_lights(bsp, (0,))
+    lava = lava_lights(bsp, None, {5: LAVA_COLOR}, all_lava=True)
+
+    lists = build_light_lists(
+        bsp, mesh.positions, mesh.indices, radiance, 7, portals=portals, lava=lava
+    )
+
+    # surface light, two lava triangles, then the two sky triangles: the sky
+    # stays the table's tail, where the sky instances index it from
+    assert len(lists.polygons) == 5
+    assert lists.polygons[0, 3, 0] == 0.0
+    for row in lists.polygons[1:3]:
+        assert row[3, 0] == -1.0
+        # no emitter, so no light style: the shader takes the vertices' colours
+        assert row[3, 2] == 0.0
+        np.testing.assert_allclose(row[:3, 3], LAVA_COLOR)
+        assert row[3, 1] == pytest.approx(LAVA_COLOR @ [0.2126, 0.7152, 0.0722])
+    assert lists.polygons[3, 3, 1] == -1.0
+    assert lists.polygons[4, 3, 1] == -1.0
+
+
+def test_lava_colors_are_the_glow_times_the_emissive_factor() -> None:
+    from quake2.client.renderer.vulkan.light_lists import emissive_region
+    from quake2.client.renderer.vulkan.world import SurfaceMaterials, SurfaceTraits, lava_colors
+
+    glow = np.zeros((2, 2, 4), dtype=np.uint8)
+    glow[..., 0] = 255
+    glow[..., 3] = 255
+    texels = np.concatenate((np.zeros(1, dtype="<u4"), glow.reshape(-1).view("<u4")))
+    layouts = np.zeros((3, 4, 4), dtype="<f4")
+    for index in (0, 1):
+        layouts[index, 1, :3].view("<u4")[:] = (1, 2, 2)
+    traits = np.array([SurfaceTraits.LAVA, 0, SurfaceTraits.LAVA], dtype="<f4")
+    materials = SurfaceMaterials(
+        layouts, np.zeros((3, 2, 4), dtype="<f4"), np.ones(3, dtype="<f4"),
+        np.zeros(3, dtype=bool), traits, emissive_factor=np.array([0.2, 1, 1], dtype="<f4"),
+    )
+
+    colors = lava_colors(materials, texels, {})
+
+    # texinfo 1 is no lava and texinfo 2 has no emissive map
+    assert list(colors) == [0]
+    region = emissive_region(glow)
+    assert region is not None
+    np.testing.assert_allclose(colors[0], region.color * np.float32(0.2))

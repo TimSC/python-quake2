@@ -1175,9 +1175,11 @@ done
     environment texture with the sun roughly removed -- returns
     `sky(direction)`, the map's sky box faces. `pt_bsp_sky_lights`
     (default 0, as in Q2RTX) admits the faces of any cluster; the file's
-    list is what decides by default. `!all_lava` is not ported: LAVA surfaces are
-    already emissive here, so Q2RTX's extra rule would only remove light
-    the map already has.
+    list is what decides by default. `!all_lava` was left out here, as LAVA
+    surfaces were light polygons through their emissive maps; since
+    2026-12-17 they no longer are (only light materials are), and the lava
+    light polygons and `!all_lava` are ported (see "The light lists against
+    Q2RTX's").
     The second was the traced mesh's winding, and it is the larger fix.
     Q2RTX's `create_poly` winds a face's fan `(p0, p[i + 2], p[i + 1])`,
     the reverse of the ring's own order, so a triangle's normal is the
@@ -2862,6 +2864,43 @@ done
     Q2RTX multiplies the frame material's `emissive_factor` by the first
     texinfo's light value: the same unless a chain's texinfos have
     different light values.
+  - *The light lists against Q2RTX's, with the media pack (2026-12-17).*
+    Q2RTX's light polygons were dumped with a temporary `Com_Printf` in
+    `bsp_mesh_create_from_bsp` (removed after) and matched to the port's.
+    base1's textured lights now agree: area 22,898 against 22,896, power
+    23,714 against 23,707 (more, smaller triangles: the port clips each
+    mesh triangle where Q2RTX clips the face). Three fixes followed:
+    - **Fixed, behaviour change:** the emission a bounce ray finds is left
+      out only on a light material's surface (`SurfaceTraits.LIGHT`, Q2RTX's
+      `MATERIAL_FLAG_LIGHT` in `indirect_lighting.rgen`'s
+      `is_analytic_light`). It was left out on every surface with an
+      emissive map, so since the light-material change above the screens'
+      and the lava's glow lit nothing at all.
+    - **Fixed, behaviour change:** lava light polygons
+      (`collect_sky_and_lava_light_polys`): a LAVA face with an emissive
+      map is a light polygon, whole and in its map's average colour times
+      the material's `emissive_factor`, where it looks into a listed sky
+      cluster, or in a `!all_lava` map (city1, q2dm6) wherever its plane
+      faces down (`sky_lights.lava_lights`, `world.lava_colors`,
+      `light_lists.LavaLights`; `load_sky_file` replaces
+      `load_sky_clusters` and keeps the mark). They join the lists between
+      the surface lights and the sky. mine2's list now matches Q2RTX's
+      (area 392,063, power 19,198.5, every lava triangle in place and
+      colour); mine1, mine4, jail4 and city1 gain theirs too.
+    - **Fixed:** sky light polygons are fanned from the ring without its
+      collinear corners (`mesh.without_collinear`, Q2RTX's
+      `remove_collinear_edges`), drop triangles with no area, and are
+      looked up a whole unit off the face. base1's sky lights were 227
+      triangles of 1,295,375 area against Q2RTX's 163 of 1,337,346; now
+      163 of 1,337,345.
+  - *Verification, 2026-12-17.* 1,347 unit tests pass and Ruff is clean.
+    demo1's timedemo, now with the media pack (earlier runs had none, at
+    some 120 fps): new 47.3, 38.7 and 32.9 fps against the previous tree's
+    46.3, 46.4, 43.5, 37.8 and 35.2, on a GPU shared with another job, so
+    level within the noise. The driver's shader cache (`~/.cache/nvidia`,
+    `~/.nv`) is at its 1 GB default limit: the two trees' shaders evict
+    each other, and a load that has to compile `world.spv`'s pipelines
+    again took over four minutes, so many runs timed out at load.
   - *Verification, 2026-12-16.* 1,342 unit tests pass and Ruff is clean.
     demo1's timedemo against the previous tree, twice each: GL3 124.0 and
     124.7 fps against 123.7 and 124.4; `vkpt` 119.7 and 120.1 against 120.1
@@ -2883,15 +2922,31 @@ done
       `pt_bump_scale 0`, so it comes from the normal-mapped normals.
       Measurements predate the 16× filtering change. The hardware
       sampler's level of detail still needs comparison with
-      `texture_footprint`'s.
-    - **check** The crate grill's left highlight is half Q2RTX's (5.2
-      against 11.7, sRGB means at fixed exposure).
-    - **check** The metal band's bounce light, 1.4 times Q2RTX's (94.6
-      against 67.9). It is likely the indirect pass's structure (below).
-    - **check** mine2's lava room is brighter than Q2RTX's (walls by a
-      quarter, the lava by a tenth).
+      `texture_footprint`'s. Measured again on 2026-12-17 with the media
+      pack: 28.6 against 25.1. The same run, with no bounce rays, gives
+      the start's metal band 152 against Q2RTX's 102: the light polygons
+      add 63 to its frame between the slots in the port, 9 in Q2RTX, and
+      `pt_direct_roughness_threshold` (0.02 or 1) doesn't change it, so it
+      is neither the sampled highlight nor, the band being metal, diffuse
+      light. Cause open.
+    - **done** The crate grill's left highlight is half Q2RTX's (5.2
+      against 11.7, sRGB means at fixed exposure). 2026-12-17, with the
+      pack and the bounce fix: 11.7 against 12.6.
+    - **done** The metal band's bounce light, 1.4 times Q2RTX's (94.6
+      against 67.9). 2026-12-17: 57.2 against 63.0 (the start's view,
+      fixed exposure; the whole view 28.1 against 29.2). The port is now
+      some 5% darker in both base1 views.
+    - **done** mine2's lava room is brighter than Q2RTX's (walls by a
+      quarter, the lava by a tenth). Measured again on 2026-12-17 after the
+      lava light polygons and the bounce fix: 21.0 against 20.7 at fixed
+      exposure, the same colour.
     - **check** base3's glass screens (`+0comp10_1`) let more of the room
       through, with a grey band along their top.
+      2026-12-17, with the pack (`teleport -527 -368 -249 0 51 0`, fixed
+      exposure): the screen's inside is 18.7, 6.8, 2.4 against Q2RTX's
+      12.8, 3.1, 1.2, the top band 10.3 against 5.1, the whole view 24.9
+      against 22.4. The cluster lookup of the box's inner faces is the
+      same as Q2RTX's (`create_poly`'s 0.01, then 1 unit); cause open.
   - *Path tracing.*
     - **done** The indirect pass selects a single diffuse or specular lobe per
       first bounce and weights it by the selection probability. Diffuse SH
